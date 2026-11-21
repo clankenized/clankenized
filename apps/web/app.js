@@ -1,3 +1,7 @@
+import {
+  wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
+} from './wallet.js';
+
 /* Clankenized — frontend prototype.
  * Numbers come from real eth_call simulations against Clanker v5 on Base
  * (see tools/dryrun-launch.mjs). The chain data here is mock, the model is not.
@@ -316,3 +320,90 @@ $('#prebuyRange').addEventListener('input', (e) => {
   renderPreflight();
 });
 $('#prebuyRange').value = grossToSlider(state.gross);
+
+
+/* ── wallet ───────────────────────────────────────────────────────── */
+const toast = (message, kind = 'info') => {
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + kind;
+  el.textContent = message;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+};
+
+function renderWallet() {
+  const connected = Boolean(wallet.address);
+  const label = $('#walletLabel');
+  const dot = $('#walletDot');
+  const pop = $('#walletPop');
+  const netPill = $('#netPill');
+
+  label.textContent = connected ? shortAddress() : 'Connect wallet';
+  dot.className = 'dot ' + (connected ? (isBase() ? 'ok' : 'warn') : 'idle');
+
+  $('#popAddr').textContent = connected ? wallet.address : '—';
+  $('#popNet').textContent = isBase() ? 'Base (8453)' : wallet.chainId ? `Chain ${wallet.chainId}` : 'Not connected';
+  $('#popNet').style.color = isBase() ? 'var(--accent)' : 'var(--warn)';
+  $('#btnSwitch').hidden = connected && isBase();
+  $('#btnDisconnect').hidden = !connected;
+
+  if (connected) {
+    netPill.hidden = false;
+    $('#netLabel').textContent = isBase() ? 'Base' : `Chain ${wallet.chainId}`;
+    netPill.classList.toggle('wrong', !isBase());
+  } else {
+    netPill.hidden = true;
+  }
+
+  // the execute step needs a wallet
+  const gate = $('#walletGate');
+  if (gate) gate.hidden = connected;
+  const summaryAddr = $('#sumWallet');
+  if (summaryAddr) summaryAddr.textContent = connected ? shortAddress() : 'not connected';
+}
+
+$('#btnWallet').addEventListener('click', async () => {
+  const pop = $('#walletPop');
+  if (wallet.address) {
+    pop.hidden = !pop.hidden;
+    return;
+  }
+  try {
+    await connectWallet();
+    toast('Wallet connected: ' + shortAddress(), 'ok');
+    pop.hidden = false;
+  } catch (error) {
+    toast(error.message || 'Could not connect the wallet', 'bad');
+  }
+});
+$('#btnGateConnect').addEventListener('click', async () => {
+  try {
+    await connectWallet();
+    toast('Wallet connected', 'ok');
+  } catch (error) {
+    toast(error.message || 'Could not connect the wallet', 'bad');
+  }
+});
+$('#btnSwitch').addEventListener('click', async () => {
+  try {
+    await switchToBase();
+    toast('Switched to Base', 'ok');
+  } catch (error) {
+    toast(error.message || 'Could not switch network', 'bad');
+  }
+});
+$('#btnDisconnect').addEventListener('click', () => {
+  disconnectWallet();
+  $('#walletPop').hidden = true;
+  toast('Wallet disconnected');
+});
+document.addEventListener('click', (e) => {
+  const pop = $('#walletPop');
+  if (!pop.hidden && !e.target.closest('.wallet-wrap')) pop.hidden = true;
+});
+
+wallet.onChange.push(renderWallet);
+wallet.onError.push((e) => toast(e.message || 'Wallet error', 'bad'));
+watchWallet();
+renderWallet();
+restoreWallet().then((restored) => { if (restored) toast('Reconnected: ' + shortAddress()); });
