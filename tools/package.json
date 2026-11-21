@@ -1,0 +1,14 @@
+{
+  "name": "clankenized-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "On-chain tooling for Clankenized (launch dry-run harness)",
+  "scripts": {
+    "dryrun": "node dryrun-launch.mjs 0.01,0.1,0.5,1"
+  },
+  "dependencies": {
+    "clanker-sdk": "^5.1.0",
+    "viem": "^2.58.1"
+  }
+}

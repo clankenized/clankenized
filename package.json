@@ -2,15 +2,15 @@
   "name": "clankenized",
   "version": "0.1.0",
   "private": true,
-  "description": "Clankenized — migrate tokens from any launchpad or pool into a new Clanker v5 token on Base",
   "type": "module",
-  "workspaces": ["apps/web"],
+  "description": "Clankenized \u2014 migrate tokens from any launchpad or pool into a new Clanker v5 token on Base",
   "scripts": {
     "web": "python3 -m http.server 8899 --directory apps/web",
-    "dryrun": "node tools/dryrun-launch.mjs 0.01,0.1,0.5,1"
+    "dev": "node tools/dev-server.mjs",
+    "dryrun": "node tools/dryrun-launch.mjs 0.01,0.1,0.5,1",
+    "tools:install": "npm --prefix tools install"
   },
-  "dependencies": {
-    "clanker-sdk": "^5.1.0",
-    "viem": "^2.58.1"
+  "engines": {
+    "node": ">=20"
   }
 }

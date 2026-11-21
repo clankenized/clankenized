@@ -29,14 +29,59 @@ pool. So a migration is built from three on-chain facts:
 Our cut is **1% of the gross prebuy**, and we pay the launch gas. Base gas is 0.005 gwei, so a
 launch costs ~0.00002 ETH.
 
+## Deploy to Vercel
+
+The project is Vercel-ready as-is: a static site in `apps/web` plus one serverless function.
+
+```bash
+# connect the repo in the Vercel dashboard, or:
+npx vercel --prod
+```
+
+`vercel.json` pins the build:
+
+| setting | value | why |
+|---|---|---|
+| `framework` | `null` | the UI is plain HTML/CSS/JS, no framework |
+| `buildCommand` | `""` | nothing to compile |
+| `outputDirectory` | `apps/web` | the static site |
+| `installCommand` | `npm install --omit=dev` | the root has no dependencies, so this is instant |
+
+`/api/inspect` is deployed as a Node function next to the static site. It has **no dependencies**
+(plain `fetch` + hand-rolled ABI decoding), so it needs no bundler and no runtime packages.
+
+Environment variables (all optional):
+
+| variable | default | use |
+|---|---|---|
+| `BASE_RPC_URL` | `https://base-rpc.publicnode.com` | your own Base RPC (Alchemy / QuickNode / Ankr) — recommended, the public one is rate limited |
+| `VERCEL_URL` | – | reserved for your own domain |
+
+Set `BASE_RPC_URL` to a keyed RPC before going live; the public endpoint rate-limits quickly.
+
 ## Layout
 
 | path | what |
 |---|---|
-| `apps/web/` | frontend prototype (static, no build step) — open `apps/web/index.html` |
+| `apps/web/` | frontend (static, no build step) |
+| `api/inspect.js` | serverless endpoint: reads a Base token live (metadata, pool, Clanker fee slots) |
 | `packages/contracts/` | verified Clanker v5 ABIs + Base address registry + policy notes |
 | `tools/dryrun-launch.mjs` | `eth_call` simulation of a full launch — no gas spent |
 | `docs/` | flow notes and the measured prebuy impact curve |
+
+## Local development
+
+```bash
+# the UI (static)
+npm run web                     # http://localhost:8899
+
+# the live inspection endpoint (dev server with /api wired)
+node tools/dev-server.mjs        # http://localhost:8899
+
+# the launch dry-run harness
+npm --prefix tools install
+npm --prefix tools run dryrun -- 0.01,0.1,0.5,1
+```
 
 ## Dry-run harness
 
@@ -45,13 +90,8 @@ Nothing is deployed and no gas is spent, but it returns the exact token address,
 the number of tokens the prebuy buys — the pre-flight check the backend should run before any
 transaction is signed.
 
-```bash
-npm install
-node tools/dryrun-launch.mjs 0.01,0.1,0.5,1
-```
-
 Env: `CALLER`, `OLD_CREATOR`, `OLD_ADMIN`, `OUR_REV`, `TAX_BPS`, `CREATOR_SHARE`, `INTEG_SHARE`,
-`COMMISSION_BPS`, `SLOT_MODE`, `RPC`. See the header comment in the file.
+`COMMISSION_BPS`, `SLOT_MODE`, `ANTI_SNIPE`, `RPC`. See the header comment in the file.
 
 ### Measured prebuy impact (1% tax, anti-snipe off, ETH quote)
 
@@ -65,9 +105,9 @@ Env: `CALLER`, `OLD_CREATOR`, `OLD_ADMIN`, `OUR_REV`, `TAX_BPS`, `CREATOR_SHARE`
 
 ## Status
 
-Frontend is a prototype with mock chain data; the numbers come from real simulations. Not built
-yet: the `MigrationVault` contract, the backend (pool discovery, aggregator swap, job state) and
-the wallet integration.
+The UI reads real chain data through `/api/inspect`; the migration itself is still a prototype —
+the numbers come from real simulations. Not built yet: the `MigrationVault` contract, the
+backend (aggregator swap, job state) and the wallet integration.
 
 ## Verified Clanker v5 facts (Base, 2026-11-21)
 

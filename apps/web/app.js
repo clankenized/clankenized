@@ -70,53 +70,116 @@ $('#btnToStep4').addEventListener('click', () => goStep(4));
 $('#btnToStep5').addEventListener('click', () => goStep(5));
 
 /* ── detection ─────────────────────────────────────────────────────── */
-function detect() {
-  const raw = $('#tokenInput').value.trim();
-  const key = raw.toLowerCase();
-  const t = TOKENS[key];
-  if (!t) {
-    $('#srcName').textContent = 'Unknown token';
-    $('#srcAddr').textContent = short(raw);
-    $('#srcLogo').textContent = '?';
-    $('#srcLaunchpad').textContent = 'not found on Base';
-    $('#srcLiq').textContent = '—';
-    $('#srcVol').textContent = '—';
-    $('#srcHolders').textContent = '—';
-    $('#srcCreator').textContent = '—';
-    $('#srcAdmin').textContent = '—';
-    $('#srcVersion').textContent = 'unverified';
-    $('#srcVersion').className = 'badge badge-warn';
-    $('#checks').innerHTML = '<li class="check bad"><span>✕</span> No pool with liquidity found for this address on Base</li>';
-    return;
-  }
+const isAddr = (v) => /^0x[0-9a-fA-F]{40}$/.test(v);
+
+function renderDetected(t, meta) {
   state.token = t;
   $('#srcLogo').textContent = t.logo;
   $('#srcName').textContent = t.name;
-  $('#srcAddr').textContent = short(raw);
+  $('#srcAddr').textContent = t.addrShort;
   $('#srcLaunchpad').textContent = t.launchpad;
   $('#srcPair').textContent = t.pair;
-  $('#srcLiq').textContent = '$' + fmt(t.liq, 0);
-  $('#srcVol').textContent = '$' + fmt(t.vol, 0);
-  $('#srcHolders').textContent = fmt(t.holders, 0);
-  $('#srcCreator').textContent = short(t.creator);
-  $('#srcAdmin').textContent = short(t.admin);
+  $('#srcLiq').textContent = t.liq;
+  $('#srcVol').textContent = t.vol;
+  $('#srcHolders').textContent = t.holders;
+  $('#srcCreator').textContent = t.creator;
+  $('#srcAdmin').textContent = t.admin;
   $('#srcVersion').textContent = t.version;
-  $('#srcVersion').className = 'badge ' + t.versionClass;
+  $('#srcVersion').className = 'badge ' + (t.versionClass || '');
   $('#sumLogo').textContent = t.logo;
   $('#sumName').textContent = t.name;
-  $('#sumAddr').textContent = short(raw);
-  $('#slotRecipient').textContent = short(t.creator);
-  $('#slotAdmin').textContent = short(t.admin);
-  const thin = t.liq < 10000;
-  $('#checks').innerHTML = `
-    <li class="check ${thin ? 'bad' : 'ok'}"><span>${thin ? '✕' : '✔'}</span> Pool has real liquidity ($${fmt(t.liq, 0)})</li>
-    <li class="check ok"><span>✔</span> Token is tradeable (no honeypot)</li>
-    <li class="check ok"><span>✔</span> No transfer fee on sells</li>
-    <li class="check ok"><span>✔</span> Pool is graduated / not a bonding curve</li>
-    <li class="check ok"><span>✔</span> 1x swap inside 4% of pool depth</li>
-    <li class="check ok"><span>✔</span> Creator wallet reachable for terms</li>`;
+  $('#sumAddr').textContent = t.addrShort;
+  $('#slotRecipient').textContent = t.creator;
+  $('#slotAdmin').textContent = t.admin;
+  $('#checks').innerHTML = t.checks
+    .map((c) => c.info
+      ? `<li class="check info"><span>\u00b7</span> ${c.label}</li>`
+      : `<li class="check ${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '\u2714' : '\u2715'}</span> ${c.label}</li>`)
+    .join('');
+  $('#dataState').textContent = meta.state;
+  $('#dataState').style.color = meta.live ? 'var(--accent)' : 'var(--warn)';
+  $('#detectStatus').textContent = meta.status;
 }
-$('#btnDetect').addEventListener('click', detect);
+
+function mockToken(addr) {
+  const key = addr.toLowerCase();
+  const t = TOKENS[key];
+  if (!t) return null;
+  return {
+    name: t.name, logo: t.logo, addrShort: short(addr), launchpad: t.launchpad, pair: t.pair,
+    liq: '$' + fmt(t.liq, 0), vol: '$' + fmt(t.vol, 0), holders: fmt(t.holders, 0),
+    creator: short(t.creator), admin: short(t.admin), version: t.version, versionClass: t.versionClass,
+    checks: [
+      { ok: t.liq >= 10000, label: `Pool has real liquidity ($${fmt(t.liq, 0)})` },
+      { ok: true, label: 'Token is tradeable (no honeypot)' },
+      { ok: true, label: 'No transfer fee on sells' },
+      { ok: true, label: 'Pool is graduated / not a bonding curve' },
+      { ok: true, label: '1x swap inside 4% of pool depth' },
+      { ok: true, label: 'Creator wallet reachable for terms' },
+    ],
+  };
+}
+
+async function detect() {
+  const raw = $('#tokenInput').value.trim();
+  const btn = $('#btnDetect');
+  if (!isAddr(raw)) {
+    $('#detectStatus').textContent = 'That does not look like a contract address.';
+    return;
+  }
+  const demo = mockToken(raw);
+  if (demo) {
+    renderDetected(demo, { state: 'demo data', live: false, status: 'Demo token — same numbers the rest of the prototype uses.' });
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  $('#detectStatus').textContent = 'Reading Base mainnet…';
+  try {
+    const res = await fetch('/api/inspect?address=' + raw);
+    if (!res.ok) throw new Error('inspect failed ' + res.status);
+    const d = await res.json();
+    const c = d.checks || {};
+    const version = d.clankerVersion === 'v5' ? 'Clanker v5' : d.clankerVersion === 'v4' ? 'Clanker v4' : 'External token';
+    renderDetected({
+      name: d.name || 'Unknown token',
+      logo: (d.symbol || '?').slice(0, 2).toUpperCase(),
+      addrShort: short(raw),
+      launchpad: d.pool ? d.pool.source : 'no indexed pool found',
+      pair: d.pool ? d.pool.quoteSymbol : '—',
+      liq: d.pool ? '$' + fmt(d.pool.liquidityUsd, 0) : '—',
+      vol: d.pool ? '$' + fmt(d.pool.volume24h, 0) : '—',
+      holders: '—',
+      creator: d.creator ? short(d.creator) : 'not found',
+      admin: d.admin ? short(d.admin) : 'not found',
+      version,
+      versionClass: d.clankerVersion ? 'badge-ok' : 'badge-warn',
+      checks: [
+        { ok: c.hasPool, label: 'Pool found with liquidity' },
+        { ok: c.liquid, label: 'Liquidity above $1,000' },
+        { ok: c.tradeable, label: 'Token metadata readable' },
+        { ok: c.graduated, label: 'Pool is graduated / not a bonding curve' },
+        { ok: c.depth, label: 'Deep enough for a 1x swap' },
+        c.clankerNative
+          ? { ok: true, label: 'Native Clanker token — creator and fee slot read from chain' }
+          : { info: true, label: 'External token — the old creator and admin have to be entered by hand' },
+      ],
+    }, { state: 'live data', live: true, status: 'Read live from Base mainnet.' });
+  } catch (e) {
+    $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';
+    renderDetected({
+      name: 'Unknown token', logo: '?', addrShort: short(raw), launchpad: 'not found on Base',
+      pair: '—', liq: '—', vol: '—', holders: '—', creator: '—', admin: '—',
+      version: 'unverified', versionClass: 'badge-warn',
+      checks: [{ ok: false, label: 'No pool with liquidity found for this address on Base' }],
+    }, { state: 'unverified', live: false, status: 'Could not read this address.' });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Detect';
+  }
+}
+
+$('#btnDetect').addEventListener('click', () => detect());
 $('#btnDemo').addEventListener('click', () => { $('#tokenInput').value = DEMO; detect(); });
 
 /* ── tax ───────────────────────────────────────────────────────────── */
