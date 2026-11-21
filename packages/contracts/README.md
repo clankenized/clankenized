@@ -47,6 +47,39 @@ Tax split knobs (must total 100%): `creatorAllocationShare` (split across slots 
 `burnAllocationShare`, `dividendAllocationShare`, `integratorAllocationShare`
 (→ `integratorFeeRecipient`).
 
+## Anti-snipe: the launch prebuy is NOT penalised
+
+`antiSnipeEnabled` (policy: 99% start fee, 20 s window) affects **normal swaps only**. The
+purchase inside `createLaunchAndBuy` is exempt.
+
+Proof by simulation (`tools/dryrun-launch.mjs`, same base state, only the flag differs):
+
+| prebuy | `antiSnipeEnabled: false` | `antiSnipeEnabled: true` |
+|---|---|---|
+| 0.001 ETH | 396,628.918234412248408279 | 396,628.918234412248408279 |
+| 0.1 ETH | 38,164,321.540243188405005853 | 38,164,321.540243188405005853 |
+| 1 ETH | 284,070,867.913150901264855947 | 284,070,867.913150901264855947 |
+
+Bit-identical token amounts — only the pool id differs. Confirmed on-chain too: two real Base
+launches with the same 0.0015 ETH prebuy and the same start tick received the same 657,272
+tokens, one with anti-snipe on and one with it off.
+
+What the window actually does to other traders (measured on a real Base launch, 2% tax):
+
+| time | price paid vs start price | quote fee |
+|---|---|---|
+| +0 s (the launch prebuy) | 1.02x | 2.000% (configured tax) |
+| +13 s | **6.70x** | 1.000% (minimum) |
+| +14 s | **6.49x** | 1.000% (minimum) |
+| +21 s | 1.07x | 2.000% (configured tax) |
+| +25 s | 1.15x | 2.000% (configured tax) |
+
+Inside the window a normal buyer pays a heavy premium through the swap price (the extra goes to
+Clanker) while the quote fee collapses to the 1% minimum. After 20 s the premium is gone.
+
+**Recommendation for migrations: `antiSnipeEnabled = false`.** The prebuy is unaffected either
+way, but with the sniper tax off the holders who arrive in the first seconds are not punished.
+
 ## Single prebuy at launch — measured impact (1% tax, anti-snipe off)
 `createLaunchAndBuy` is **exempt from the anti-snipe premium**: it executes at the pool start
 price plus the configured tax only. Normal swaps inside the first 20 s instead pay a heavy

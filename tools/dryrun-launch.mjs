@@ -53,6 +53,7 @@ const CREATOR_SHARE = BigInt(process.env.CREATOR_SHARE ?? 100000000);
 const INTEG_SHARE = BigInt(process.env.INTEG_SHARE ?? 0);
 const COMMISSION_BPS = BigInt(process.env.COMMISSION_BPS ?? 100);
 const CREATOR_FEE_RECIPIENT = process.env.CREATOR_FEE_RECIPIENT ?? OLD_CREATOR;
+const ANTI_SNIPE = process.env.ANTI_SNIPE === 'true';
 
 const ROUTE = [{ type: 'tuple[]', components: [
   { name: 'swapType', type: 'uint8' }, { name: 'tokenIn', type: 'address' },
@@ -105,6 +106,7 @@ console.log('fee slot           :', feeSlots.length ? JSON.stringify(feeSlots[0]
 console.log('creatorFeeRecipient:', CREATOR_FEE_RECIPIENT);
 console.log(`tax                : ${Number(TAX_BPS) / 1e6}% (allowed ${minBuy / 1e6}% - ${maxBuy / 1e6}%) | creator share ${Number(CREATOR_SHARE) / 1e6}% | integrator share ${Number(INTEG_SHARE) / 1e6}%`);
 console.log(`our commission     : ${Number(COMMISSION_BPS) / 1e2}% of the gross prebuy`);
+console.log(`antiSnipeEnabled   : ${ANTI_SNIPE}`);
 console.log(`quote start tick   : ${startTick} (start price ${priceEthPerToken.toExponential(4)} ETH/token)`);
 console.log('predicted token    :', mined.token, mined.token.toLowerCase().endsWith('cccc') ? '(cccc OK)' : '(BAD)');
 console.log('');

@@ -23,7 +23,8 @@ factory.createLaunchAndBuy(launchParams, launchBuyParams) payable
                                   integratorAllocationShare, minimumDividendHolding }
     creatorFeeRecipient      -> OLD_CREATOR
     integratorFeeRecipient   -> address(0) when the integrator share is 0
-    antiSnipeEnabled         -> false
+    antiSnipeEnabled         -> false  (the launch prebuy is exempt from the sniper tax
+                                either way, but leaving it off spares the first traders)
   launchBuyParams:
     fundingToken             -> address(0) (native) or the ERC-20 quote
     amountIn                 -> the prebuy
@@ -65,6 +66,19 @@ The hook enables `beforeAddLiquidity` and `beforeRemoveLiquidity`, and no Uniswa
 PositionManager is deployed on Base (`0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e` holds 0 bytes of
 code). Pool liquidity can therefore never be added or removed: the launch seeding is the only
 liquidity event and it is locked forever.
+
+## Anti-snipe behaviour
+
+The anti-snipe window (99% starting fee, 20 s) applies to normal swaps only — the purchase inside
+`createLaunchAndBuy` is exempt. Simulations with the flag on and off return bit-identical token
+amounts for the same prebuy.
+
+Inside the window a normal trader pays a large premium through the swap price (measured 6.5-6.7x
+the pool start price) while the quote fee drops to the 1% minimum; the premium goes to Clanker.
+After the window, trades are back to the configured tax and roughly the start price.
+
+Launch with `antiSnipeEnabled = false`: the prebuy is the same either way, and migrated holders
+who want to sell in the first seconds are not punished.
 
 ## Risks to handle in the vault
 
