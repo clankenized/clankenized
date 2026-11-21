@@ -1,0 +1,78 @@
+# Migration flow — contract-level notes
+
+Everything here was verified against Base mainnet (chain 8453) on 2026-11-21 with direct
+`eth_call`, `getLogs`, bytecode inspection and `eth_call` simulations of `createLaunchAndBuy`.
+
+## The launch transaction
+
+```
+factory.createLaunchAndBuy(launchParams, launchBuyParams) payable
+  launchParams:
+    creator                  -> the vault (deployer)
+    feeSlots[]               -> { recipient: OLD_CREATOR, admin: OLD_ADMIN,
+                                  relativeWeightBps: 10000, isCreator: false }
+    tokenName / tokenSymbol  -> copied from the old token
+    tokenContractURI         -> the old metadata URI
+    creatorSalt              -> mined locally so the token address ends with "cccc"
+    quoteToken               -> address(0) for native ETH, or USDC
+    expectedConfigVersion    -> read live from configVersion()
+    deadline                 -> short, the tx is re-prepared if the config moves
+    metadataEditable         -> true
+    taxConfiguration         -> { buyTaxRate, sellTaxRate, creatorAllocationShare,
+                                  burnAllocationShare, dividendAllocationShare,
+                                  integratorAllocationShare, minimumDividendHolding }
+    creatorFeeRecipient      -> OLD_CREATOR
+    integratorFeeRecipient   -> address(0) when the integrator share is 0
+    antiSnipeEnabled         -> false
+  launchBuyParams:
+    fundingToken             -> address(0) (native) or the ERC-20 quote
+    amountIn                 -> the prebuy
+    minAmountOut             -> guard against a moved price
+    routeData                -> encoded swap route for the launch buy
+```
+
+`msg.value` must equal `nativeLaunchFee() + amountIn`. On Base `nativeLaunchFee()` is currently 0.
+
+## Fee-slot rules (validated by simulation)
+
+| fee slot shape | result |
+|---|---|
+| `{recipient: OLD_CREATOR, admin: OLD_ADMIN, relativeWeightBps: 10000, isCreator: false}` | valid |
+| no fee slots at all | valid |
+| `isCreator: true` with `recipient != admin` | revert `InvalidFeeSlots()` (0x377dd4e6) |
+| `isCreator: true` with `recipient = admin = deployer` | valid |
+
+An external creator therefore **cannot** be the creator slot: use a reward slot
+(`isCreator: false`). The creator slot is managed by the factory and follows the creator rights.
+Slots are limited to 7 and the weights must total 10 000 bps.
+
+The tax split is a separate set of knobs that must total 100%:
+`creatorAllocationShare` (split across the slots by weight), `burnAllocationShare`,
+`dividendAllocationShare`, `integratorAllocationShare` (paid to `integratorFeeRecipient`).
+
+## Tax policy on Base (configVersion 26)
+
+- buy / sell bounds: 1% – 10%
+- protocol share: `clamp(tax × 10%, 0.5%, 1%)` — a 1% tax still costs the creator 0.5%
+- anti-snipe: `startTotalFeeRate` 99%, window 20 s, per launch
+- `launchSupply` 1 000 000 000, `nativeLaunchFee` 0, `tickSpacing` 200, one single-sided band
+- the quote start tick is **dynamic** (a price updater moves it) — read `quoteConfig()` at
+  execution time, never cache it
+
+## Liquidity
+
+The hook enables `beforeAddLiquidity` and `beforeRemoveLiquidity`, and no Uniswap v4
+PositionManager is deployed on Base (`0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e` holds 0 bytes of
+code). Pool liquidity can therefore never be added or removed: the launch seeding is the only
+liquidity event and it is locked forever.
+
+## Risks to handle in the vault
+
+- **Honeypot / fee-on-transfer tokens** — reject before accepting deposits.
+- **Bonding curves** — the token must be graduated into a real pool first.
+- **Slippage** — one aggregate swap into a thin pool gets a bad average price; show the price
+  impact before executing and split the swap if the amount is a large share of pool depth.
+- **Salt reuse** — the SDK mines a fresh salt on every preparation, so a retry after an uncertain
+  send produces a *different* token. Check the deployer nonce before retrying.
+- **Stale config** — `expectedConfigVersion` and `deadline` make an old transaction revert
+  (`StaleConfig`). Re-prepare the transaction right before sending it.

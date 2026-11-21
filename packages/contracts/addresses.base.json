@@ -1,0 +1,37 @@
+{
+  "chainId": 8453,
+  "chain": "Base",
+  "clankerV5": {
+    "factory": "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0",
+    "hook": "0x5E320eA6278107968C119942E57d876c5F922AcC",
+    "feeEscrow": "0x5dd237d1f716C65426CCd2FAe82B95109825FA61",
+    "dividendDeployer": "0xaaC0069616eF93337BC73BEB38CD54B883d4521e",
+    "dividendClaimHelper": "0xe896454E417400a9d7766497764e4dEBf91534BD",
+    "announcementRegistry": "0x1B417526da9737cA99956e32cdfB674D6C9f097a",
+    "launchValidation": "0x830feA2a841318876b0496181aBD006C6A145033",
+    "launchOperations": "0x533179dF1316420a83C20e6bd6EC092Ae82aa967",
+    "launchBuyAdapter": "0x5C65823dC5eaf0C37205F73213fC2f73D359DA4d",
+    "tokenDeployer": "0xc25FfE6374EdcCb5bFCcA3b9684046a426AbCE6A",
+    "dividendImplementation": "0x4C9C5D7Eb2D8092903262b15B720DFCc8d07E78f",
+    "protocolFeeRecipient": "0x7a2E54E3aa9C4D02F6C9B950DcD33054D2043829",
+    "factoryOwner": "0x87f4aa83ff26e91237a1a99b0555C616c159aF15"
+  },
+  "uniswapV4": {
+    "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+    "quoter": "0x0d5e0F971ED27FBfF6c2837bf31316121532048D",
+    "stateView": "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
+    "universalRouter": "0x6fF5693b99212Da76ad316178A184AB56D299b43",
+    "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+  },
+  "quoteTokens": {
+    "ETH": "0x0000000000000000000000000000000000000000",
+    "USDC": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "cbBTC": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf",
+    "AERO": "0x940181a94A35A4569E4529A3CDfB74e38FD98631"
+  },
+  "notes": [
+    "No Uniswap v4 PositionManager is deployed on Base (0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e has 0 bytes of code).",
+    "Every v5 token address must end with 'cccc' (TOKEN_ADDRESS_SUFFIX = 52428).",
+    "Quote token start ticks read from factory: ETH -199200, USDC -400600."
+  ]
+}

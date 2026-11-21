@@ -1,0 +1,255 @@
+/* Clankenized — frontend prototype.
+ * Numbers come from real eth_call simulations against Clanker v5 on Base
+ * (see tools/dryrun-launch.mjs). The chain data here is mock, the model is not.
+ */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const short = (a) => a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-4) : a || '';
+
+/* ── mock source token ─────────────────────────────────────────────── */
+const TOKENS = {
+  '0x995de4e4d294b97c13b1da8940f57888ce17acccc': {
+    name: 'Fee Intel', symbol: 'FEEINTEL', logo: 'FI', version: 'Clanker v4', versionClass: 'badge-warn',
+    launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'WETH', liq: 41820, vol: 9140, holders: 1284,
+    creator: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d', admin: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d',
+  },
+  '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc': {
+    name: 'Ufo', symbol: 'UFO', logo: 'U', version: 'Clanker v4', versionClass: 'badge-warn',
+    launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'ETH', liq: 4000, vol: 0, holders: 12,
+    creator: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf', admin: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf',
+  },
+};
+const DEMO = '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc';
+
+/* ── measured curve (1% tax, anti-snipe off, ETH quote) ─────────────── */
+const ANCHORS = [
+  { gross: 0.01, keep: 98.6 },
+  { gross: 0.1, keep: 95.2 },
+  { gross: 0.5, keep: 82.6 },
+  { gross: 1.0, keep: 70.9 },
+  { gross: 4.0, keep: 38.3 },
+];
+const START_PRICE = 2.4701e-9; // ETH per token at the pool start tick
+const COMMISSION = 0.01;
+const GAS_ETH = 0.00002;
+
+function keepPct(gross, taxPct) {
+  let keep;
+  if (gross <= ANCHORS[0].gross) keep = ANCHORS[0].keep;
+  else if (gross >= ANCHORS.at(-1).gross) {
+    const a = ANCHORS.at(-2), b = ANCHORS.at(-1);
+    const t = (Math.log(gross) - Math.log(a.gross)) / (Math.log(b.gross) - Math.log(a.gross));
+    keep = a.keep + (b.keep - a.keep) * t;
+  } else {
+    const i = ANCHORS.findIndex((x, k) => k < ANCHORS.length - 1 && x.gross <= gross && gross <= ANCHORS[k + 1].gross);
+    const a = ANCHORS[i], b = ANCHORS[i + 1];
+    const t = (Math.log(gross) - Math.log(a.gross)) / (Math.log(b.gross) - Math.log(a.gross));
+    keep = a.keep + (b.keep - a.keep) * t;
+  }
+  // tax adjustment relative to the 1% baseline of the measured curve
+  return Math.max(0, Math.min(100, keep * ((1 - 0.01) / (1 - taxPct / 100))));
+}
+
+const state = { token: TOKENS[DEMO.toLowerCase()], tax: 1.5, gross: 0.1, step: 1 };
+
+/* ── step navigation ───────────────────────────────────────────────── */
+function goStep(n) {
+  state.step = n;
+  $$('.panel').forEach((p) => p.classList.toggle('is-active', +p.dataset.panel === n));
+  $$('.step').forEach((s) => {
+    s.classList.toggle('is-active', +s.dataset.step === n);
+    s.classList.toggle('is-done', +s.dataset.step < n);
+  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+$$('.step').forEach((s) => s.addEventListener('click', () => goStep(+s.dataset.step)));
+$('#btnToStep2').addEventListener('click', () => goStep(2));
+$('#btnToStep3').addEventListener('click', () => goStep(3));
+$('#btnToStep4').addEventListener('click', () => goStep(4));
+$('#btnToStep5').addEventListener('click', () => goStep(5));
+
+/* ── detection ─────────────────────────────────────────────────────── */
+function detect() {
+  const raw = $('#tokenInput').value.trim();
+  const key = raw.toLowerCase();
+  const t = TOKENS[key];
+  if (!t) {
+    $('#srcName').textContent = 'Unknown token';
+    $('#srcAddr').textContent = short(raw);
+    $('#srcLogo').textContent = '?';
+    $('#srcLaunchpad').textContent = 'not found on Base';
+    $('#srcLiq').textContent = '—';
+    $('#srcVol').textContent = '—';
+    $('#srcHolders').textContent = '—';
+    $('#srcCreator').textContent = '—';
+    $('#srcAdmin').textContent = '—';
+    $('#srcVersion').textContent = 'unverified';
+    $('#srcVersion').className = 'badge badge-warn';
+    $('#checks').innerHTML = '<li class="check bad"><span>✕</span> No pool with liquidity found for this address on Base</li>';
+    return;
+  }
+  state.token = t;
+  $('#srcLogo').textContent = t.logo;
+  $('#srcName').textContent = t.name;
+  $('#srcAddr').textContent = short(raw);
+  $('#srcLaunchpad').textContent = t.launchpad;
+  $('#srcPair').textContent = t.pair;
+  $('#srcLiq').textContent = '$' + fmt(t.liq, 0);
+  $('#srcVol').textContent = '$' + fmt(t.vol, 0);
+  $('#srcHolders').textContent = fmt(t.holders, 0);
+  $('#srcCreator').textContent = short(t.creator);
+  $('#srcAdmin').textContent = short(t.admin);
+  $('#srcVersion').textContent = t.version;
+  $('#srcVersion').className = 'badge ' + t.versionClass;
+  $('#sumLogo').textContent = t.logo;
+  $('#sumName').textContent = t.name;
+  $('#sumAddr').textContent = short(raw);
+  $('#slotRecipient').textContent = short(t.creator);
+  $('#slotAdmin').textContent = short(t.admin);
+  const thin = t.liq < 10000;
+  $('#checks').innerHTML = `
+    <li class="check ${thin ? 'bad' : 'ok'}"><span>${thin ? '✕' : '✔'}</span> Pool has real liquidity ($${fmt(t.liq, 0)})</li>
+    <li class="check ok"><span>✔</span> Token is tradeable (no honeypot)</li>
+    <li class="check ok"><span>✔</span> No transfer fee on sells</li>
+    <li class="check ok"><span>✔</span> Pool is graduated / not a bonding curve</li>
+    <li class="check ok"><span>✔</span> 1x swap inside 4% of pool depth</li>
+    <li class="check ok"><span>✔</span> Creator wallet reachable for terms</li>`;
+}
+$('#btnDetect').addEventListener('click', detect);
+$('#btnDemo').addEventListener('click', () => { $('#tokenInput').value = DEMO; detect(); });
+
+/* ── tax ───────────────────────────────────────────────────────────── */
+function renderTax() {
+  const t = state.tax;
+  $('#taxValue').textContent = t + '%';
+  $('#sumTax').textContent = t + '%';
+  const protocol = Math.max(0.5, Math.min(1, t * 0.1));
+  const creator = t - protocol;
+  $('#legendCreator').textContent = creator.toFixed(2) + '%';
+  const bar = $('#splitBar');
+  bar.innerHTML = `
+    <div class="seg seg-protocol" style="width:${(protocol / t) * 100}%">protocol</div>
+    <div class="seg seg-creator" style="width:${(creator / t) * 100}%">creator</div>`;
+}
+$('#taxRange').addEventListener('input', (e) => { state.tax = +e.target.value; renderTax(); renderPreflight(); });
+
+/* ── preflight ─────────────────────────────────────────────────────── */
+function renderPreflight() {
+  const gross = state.gross;
+  const commission = gross * COMMISSION;
+  const prebuy = gross - commission;
+  const keep = keepPct(gross, state.tax);
+  const fair = prebuy / START_PRICE;
+  const tokens = fair * (keep / 100);
+  const avg = prebuy / tokens;
+
+  $('#rbGross').textContent = gross.toFixed(4) + ' ETH';
+  $('#rbFee').textContent = commission.toFixed(4) + ' ETH';
+  $('#rbPrebuy').textContent = prebuy.toFixed(4) + ' ETH';
+  $('#rbTokens').textContent = Math.round(tokens).toLocaleString('en-US');
+  $('#sumPrebuy').textContent = prebuy.toFixed(4) + ' ETH';
+
+  const vs = (avg / START_PRICE - 1) * 100;
+  $('#statAvg').textContent = avg.toExponential(4) + ' ETH/token';
+  $('#statVs').textContent = (vs >= 0 ? '+' : '') + vs.toFixed(2) + '%';
+  $('#statKeep').textContent = keep.toFixed(1) + '%';
+  const impact = vs < 5 ? 'low' : vs < 25 ? 'moderate' : vs < 60 ? 'high' : 'very high';
+  const el = $('#statImpact');
+  el.textContent = impact;
+  el.style.color = vs < 5 ? 'var(--accent)' : vs < 25 ? 'var(--warn)' : 'var(--bad)';
+
+  $('#sumNote').textContent = `Holders keep ${keep.toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`;
+  $('#sumNew').textContent = '0x2Fa9…CcCc';
+
+  renderChart(gross, keep);
+  renderFlow(gross, commission, prebuy, tokens, keep);
+}
+
+/* ── impact chart ──────────────────────────────────────────────────── */
+function renderChart(current, currentKeep) {
+  const W = 560, H = 210, P = { t: 14, r: 16, b: 30, l: 42 };
+  const xs = [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 5];
+  const pts = xs.map((g) => ({ g, k: keepPct(g, state.tax) }));
+  const lx = (g) => P.l + (Math.log(g) - Math.log(0.01)) / (Math.log(5) - Math.log(0.01)) * (W - P.l - P.r);
+  const ly = (k) => H - P.b - (k / 100) * (H - P.t - P.b);
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${lx(p.g).toFixed(1)},${ly(p.k).toFixed(1)}`).join(' ');
+  const area = `${path} L${lx(5).toFixed(1)},${ly(0)} L${lx(0.01).toFixed(1)},${ly(0)} Z`;
+  const cx = lx(current), cy = ly(currentKeep);
+  const grid = [100, 90, 75, 50].map((v) => `<line x1="${P.l}" y1="${ly(v)}" x2="${W - P.r}" y2="${ly(v)}" stroke="var(--line-soft)" stroke-width="1"/>
+     <text x="${P.l - 8}" y="${ly(v) + 4}" fill="var(--dim)" font-size="10" text-anchor="end">${v}%</text>`).join('');
+  const xlab = [0.01, 0.1, 1, 5].map((v) => `<text x="${lx(v)}" y="${H - 10}" fill="var(--dim)" font-size="10" text-anchor="middle">${v} ETH</text>`).join('');
+  const dots = pts.map((p) => `<circle cx="${lx(p.g)}" cy="${ly(p.k)}" r="2.4" fill="var(--accent)" opacity=".55"/>`).join('');
+  $('#impactChart').innerHTML = `
+  <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="share of fair value kept versus prebuy size">
+    <defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="var(--accent)" stop-opacity=".35"/>
+      <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    ${grid}${xlab}
+    <path d="${area}" fill="url(#g1)"/>
+    <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+    ${dots}
+    <line x1="${cx}" y1="${cy}" x2="${cx}" y2="${H - P.b}" stroke="var(--warn)" stroke-width="1" stroke-dasharray="3 3"/>
+    <circle cx="${cx}" cy="${cy}" r="5" fill="var(--warn)" stroke="var(--panel)" stroke-width="2"/>
+    <text x="${Math.min(cx + 9, W - 96)}" y="${Math.max(cy - 8, 16)}" fill="var(--warn)" font-size="11" font-weight="600">${currentKeep.toFixed(1)}%</text>
+  </svg>`;
+}
+
+/* ── flow of funds ─────────────────────────────────────────────────── */
+function renderFlow(gross, commission, prebuy, tokens, keep) {
+  const tax = state.tax;
+  const rows = [
+    { label: 'Swap proceeds', pct: 100, val: gross.toFixed(4) + ' ETH', color: 'var(--accent-2)' },
+    { label: 'Commission → us', pct: COMMISSION * 100, val: commission.toFixed(4) + ' ETH', color: 'var(--warn)' },
+    { label: `Tax ${tax}% → old creator`, pct: tax, val: 'per trade', color: 'var(--accent)' },
+    { label: 'Prebuy → new pool', pct: 99, val: prebuy.toFixed(4) + ' ETH', color: 'var(--accent)' },
+    { label: 'Launch gas → us', pct: 0.2, val: GAS_ETH.toFixed(5) + ' ETH', color: 'var(--bad)' },
+  ];
+  $('#flow').innerHTML = rows.map((r) => `
+    <div class="flow-row">
+      <span class="f-label">${r.label}</span>
+      <span class="flow-track"><span class="flow-fill" style="width:${Math.min(100, r.pct)}%;background:${r.color}"></span></span>
+      <span class="flow-val">${r.val}</span>
+    </div>`).join('') + `
+    <div class="flow-row" style="margin-top:4px">
+      <span class="f-label"><b>→ holders</b></span>
+      <span class="flow-track"><span class="flow-fill" style="width:${keep}%;background:linear-gradient(90deg,var(--accent),#7cc7ff)"></span></span>
+      <span class="flow-val">${Math.round(tokens).toLocaleString('en-US')} tokens</span>
+    </div>`;
+}
+
+/* ── holders / claims ──────────────────────────────────────────────── */
+const HOLDERS = [
+  ['0x3A91…c40e', '1,284,000', '$8,140', 'opted in'],
+  ['0x77B2…19af', '842,110', '$5,336', 'opted in'],
+  ['0x0Ec4…8b71', '511,980', '$3,244', 'opted in'],
+  ['0xB81f…5d02', '300,220', '$1,902', 'opted in'],
+  ['0x44D0…9a3e', '188,470', '$1,194', 'pending'],
+  ['0x9A12…f7c8', '96,300', '$610', 'pending'],
+];
+$('#holderRows').innerHTML = HOLDERS.map((h) => `
+  <tr><td class="mono">${h[0]}</td><td class="mono">${h[1]}</td><td>${h[2]}</td>
+  <td><span class="badge ${h[3] === 'opted in' ? 'badge-ok' : ''}">${h[3]}</span></td></tr>`).join('');
+
+$('#claimRows').innerHTML = HOLDERS.slice(0, 4).map((h) => `
+  <tr><td class="mono">${h[0]}</td><td class="mono">${h[1]}</td><td class="mono">${Math.round(+h[1].replace(/,/g, '') * 0.0000796).toLocaleString('en-US')}</td>
+  <td><button class="linkish">claim</button></td></tr>`).join('');
+
+/* ── theme ─────────────────────────────────────────────────────────── */
+$('#btnTheme').addEventListener('click', () => {
+  const el = document.documentElement;
+  el.dataset.theme = el.dataset.theme === 'light' ? 'dark' : 'light';
+});
+
+/* ── init ──────────────────────────────────────────────────────────── */
+detect();
+renderTax();
+renderPreflight();
+// log-scale slider: 0..1000 maps to 0.01 .. 5 ETH
+const sliderToGross = (v) => 0.01 * Math.pow(5 / 0.01, v / 1000);
+const grossToSlider = (g) => Math.round((Math.log(g / 0.01) / Math.log(5 / 0.01)) * 1000);
+$('#prebuyRange').addEventListener('input', (e) => {
+  state.gross = sliderToGross(+e.target.value);
+  renderPreflight();
+});
+$('#prebuyRange').value = grossToSlider(state.gross);
