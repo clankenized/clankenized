@@ -273,7 +273,7 @@ there.
 | variable | where | what it is |
 |---|---|---|
 | `ZEROX_API_KEY` | the backend (Vercel) | the 0x Swap API key, needed for the quote |
-| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the backend (Vercel) | the IPFS pinning, a JWT is minted from them on every request |
+| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the backend (Vercel) | the IPFS pinning, a JWT is minted from them on every request (`PINATA_API_KEY_SECRET` works too) |
 | `PINATA_JWT` | the backend (Vercel) | an alternative to the two above, but it expires after an hour |
 | `BASE_RPC_URL` | the backend | the Base RPC, for the simulation and the fork tests |
 

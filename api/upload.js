@@ -41,7 +41,8 @@ export function pinataJwt() {
   if (ready) return ready;
 
   const key = process.env.PINATA_API_KEY;
-  const secret = process.env.PINATA_SECRET_KEY;
+  // Pinata calls it "Secret Key"; both names are accepted
+  const secret = process.env.PINATA_SECRET_KEY || process.env.PINATA_API_KEY_SECRET;
   if (!key || !secret) return null;
 
   const now = Math.floor(Date.now() / 1000);
@@ -139,7 +140,7 @@ export default async function handler(req, res) {
       if (!pinned) {
         res.status(501).json({
           error: 'no upload target configured',
-          hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_JWT) in the Vercel environment variables',
+          hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_API_KEY_SECRET, or PINATA_JWT) in the Vercel environment variables',
         });
         return;
       }
@@ -176,7 +177,7 @@ export default async function handler(req, res) {
     if (!pinned) {
       res.status(501).json({
         error: 'no upload target configured',
-        hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_JWT) in the Vercel environment variables, or paste an existing IPFS/arweave URI instead',
+        hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_API_KEY_SECRET, or PINATA_JWT) in the Vercel environment variables, or paste an existing IPFS/arweave URI instead',
       });
       return;
     }

@@ -18,15 +18,19 @@ import {
   hashTypedData, defineChain, zeroAddress,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { TERM_TYPES } from '../../../apps/web/terms.js';
+import { TERM_TYPES, domain as frontendDomain, setVaultAddress } from '../../../apps/web/terms.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
 const RPC = process.env.RPC_URL || 'http://127.0.0.1:8545';
 
+/**
+ * The frontend signs for Base (chainId 8453), so the check has to run on a
+ * Base fork — start anvil with `anvil --fork-url $BASE_RPC_URL`.
+ */
 const chain = defineChain({
-  id: 31337,
-  name: 'anvil',
+  id: Number(process.env.CHAIN_ID || 8453),
+  name: 'base-fork',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [RPC] } },
 });
@@ -65,7 +69,7 @@ const check = (label, ok, extra = '') => {
 /* ── deploy ──────────────────────────────────────────────────────────── */
 const factory = await deploy(factoryArtifact);
 const executor = await deploy(executorArtifact);
-const vault = await deploy(vaultArtifact, [factory, executor, creator.address, 100]);
+const vault = await deploy(vaultArtifact, [factory, executor, creator.address, 100, creator.address]);
 const oldToken = await deploy(tokenArtifact);
 console.log(`vault    ${vault}\nfactory  ${factory}\nexecutor ${executor}\noldToken ${oldToken}\n`);
 
@@ -98,8 +102,14 @@ const launchTerms = {
   minSwapOut: '0',
 };
 
-const domain = { name: 'Clankenized', version: '1', chainId: chain.id, verifyingContract: vault };
+// the frontend builds its own domain — the script uses the very same one
+setVaultAddress(vault);
+const domain = frontendDomain();
 const types = TERM_TYPES;
+
+check('the frontend domain matches', domain.verifyingContract.toLowerCase() === vault.toLowerCase()
+  && domain.chainId === chain.id && domain.name === 'Clankenized' && domain.version === '1',
+`${JSON.stringify(domain)}`);
 
 const migrationDigest = hashTypedData({ domain, types, primaryType: 'MigrationTerms', message: migrationTerms });
 const launchDigest = hashTypedData({ domain, types, primaryType: 'LaunchTerms', message: launchTerms });

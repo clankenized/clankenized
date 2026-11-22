@@ -3,7 +3,7 @@ import {
   selectProvider,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, VAULT_ADDRESS, NATIVE_TOKEN,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN,
 } from './terms.js';
 
 /* Clankenized — frontend prototype.
@@ -23,6 +23,11 @@ const fmtNumber = (n) => {
 /* A real Clanker v5 token on Base. Everything the app shows for it is read
  * live from the chain — name, symbol, supply, creator, fee slots, pool. */
 const DEMO = '0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC';
+
+/* The vault is deployed per migration, so its address comes with the
+ * migration — for now it is passed in the URL: ?vault=0x… */
+const vaultFromUrl = new URLSearchParams(location.search).get('vault');
+if (vaultFromUrl) setVaultAddress(vaultFromUrl);
 
 /* ── measured curve (1% tax, anti-snipe off, ETH quote) ─────────────── */
 const ANCHORS = [
@@ -546,7 +551,7 @@ $('#btnPrepare').addEventListener('click', async () => {
       feeAdmin: state.token.admin || '',
       collected: String(state.collected),
       deadline: String(Math.floor(Date.now() / 1000) + 1200),
-      vault: VAULT_ADDRESS,
+      vault: getVaultAddress(),
     });
     const res = await fetch('/api/prepare?' + params.toString());
     const json = await res.json().catch(() => ({}));

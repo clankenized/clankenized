@@ -130,7 +130,7 @@ The frontend already builds, signs and exports both payloads
 |---|---|
 | `BASE_RPC_URL` | the Base RPC — the simulation and the fork tests need it |
 | `ZEROX_API_KEY` | the 0x Swap API key — the backend fetches the swap quote with it |
-| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the IPFS pinning (a JWT is minted from them per request, so they never expire) |
+| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the IPFS pinning (a JWT is minted from them per request, so they never expire) — `PINATA_API_KEY_SECRET` is accepted as well |
 | `PINATA_JWT` | an alternative to the two above — it expires after an hour |
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
 

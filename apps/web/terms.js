@@ -17,11 +17,28 @@
 
 /**
  * The MigrationVault — the verifying contract of both signatures.
- * Still a placeholder: the vault is written and tested
- * (packages/contracts/src/MigrationVault.sol) but not deployed yet. Until the real address is
- * in here the signatures are not valid for anything.
+ *
+ * There is one vault per migration, so the address is not a constant: it
+ * belongs to the migration the user is working on. It is read from the URL
+ * (`?vault=0x…`) until the backend serves the migration record, and it falls
+ * back to a placeholder so the prototype still runs.
  */
-export const VAULT_ADDRESS = '0x1111111111111111111111111111111111111111';
+let vaultAddress = '0x1111111111111111111111111111111111111111';
+
+export function setVaultAddress(address) {
+  if (typeof address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(address)) {
+    vaultAddress = address;
+    return true;
+  }
+  return false;
+}
+
+export function getVaultAddress() {
+  return vaultAddress;
+}
+
+/** The placeholder used before the vault is deployed. */
+export const VAULT_PLACEHOLDER = vaultAddress;
 export const BASE_CHAIN_ID = 8453;
 export const NATIVE_TOKEN = '0x0000000000000000000000000000000000000000';
 
@@ -56,7 +73,7 @@ export function domain() {
     name: 'Clankenized',
     version: '1',
     chainId: BASE_CHAIN_ID,
-    verifyingContract: VAULT_ADDRESS,
+    verifyingContract: vaultAddress,
   };
 }
 
