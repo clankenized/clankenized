@@ -86,8 +86,10 @@ salt's scope matches the account that will actually launch.
 
 ## The vault
 
-`packages/contracts/src/MigrationVault.sol` implements exactly this. The
-lifecycle:
+`packages/contracts/src/MigrationVault.sol` implements exactly this. There is
+one vault per migration, deployed by `VaultFactory` with CREATE2 — the address
+is known before anything is deployed, so the creator can check the bytecode and
+sign against it. The lifecycle:
 
 ```
 submitMigrationTerms(terms, signature)   the creator signs; the supply is snapshotted

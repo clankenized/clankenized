@@ -43,6 +43,7 @@ const artifact = (name, file = name) => JSON.parse(
 );
 
 const vaultArtifact = artifact('MigrationVault');
+const factoryArtifactV = artifact('VaultFactory');
 const tokenArtifact = artifact('MockERC20', 'MockTokens');
 const factoryArtifact = artifact('MockClankerFactory', 'MockClanker');
 const executorArtifact = artifact('MockSwapExecutor', 'MockClanker');
@@ -69,9 +70,26 @@ const check = (label, ok, extra = '') => {
 /* ── deploy ──────────────────────────────────────────────────────────── */
 const factory = await deploy(factoryArtifact);
 const executor = await deploy(executorArtifact);
-const vault = await deploy(vaultArtifact, [factory, executor, creator.address, 100, creator.address]);
+const vaultFactory = await deploy(factoryArtifactV, [factory, executor, creator.address, 100, creator.address]);
+
+// one vault per migration, deployed with CREATE2 through the factory
+const migrationId = '0x' + '11'.repeat(32);
+const predicted = await publicClient.readContract({
+  address: vaultFactory, abi: factoryArtifactV.abi, functionName: 'predictMigration', args: [migrationId],
+});
+const deployHash = await walletClient.writeContract({
+  address: vaultFactory, abi: factoryArtifactV.abi, functionName: 'deployMigration', args: [migrationId],
+});
+await publicClient.waitForTransactionReceipt({ hash: deployHash });
+const vault = await publicClient.readContract({
+  address: vaultFactory, abi: factoryArtifactV.abi, functionName: 'migrationVault', args: [migrationId],
+});
+
 const oldToken = await deploy(tokenArtifact);
-console.log(`vault    ${vault}\nfactory  ${factory}\nexecutor ${executor}\noldToken ${oldToken}\n`);
+console.log(`vault       ${vault}\nvaultFactory ${vaultFactory}\nclanker     ${factory}\nexecutor    ${executor}\noldToken    ${oldToken}\n`);
+
+check('the predicted vault address is the deployed one', predicted.toLowerCase() === vault.toLowerCase(),
+  `${predicted}`);
 
 const vaultAbi = vaultArtifact.abi;
 const tokenAbi = tokenArtifact.abi;

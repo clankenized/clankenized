@@ -25,9 +25,25 @@ const fmtNumber = (n) => {
 const DEMO = '0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC';
 
 /* The vault is deployed per migration, so its address comes with the
- * migration — for now it is passed in the URL: ?vault=0x… */
-const vaultFromUrl = new URLSearchParams(location.search).get('vault');
+ * migration: ?vault=0x… directly, or ?id=0x… which the API resolves through
+ * the VaultFactory (CREATE2, so the address is known before the deployment). */
+const vaultParams = new URLSearchParams(location.search);
+const vaultFromUrl = vaultParams.get('vault');
 if (vaultFromUrl) setVaultAddress(vaultFromUrl);
+
+const vaultFromId = vaultParams.get('id');
+if (vaultFromId && !vaultFromUrl) {
+  fetch(`/api/vault?id=${encodeURIComponent(vaultFromId)}`)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((json) => {
+      if (json?.vault) {
+        setVaultAddress(json.vault);
+        if (typeof renderTerms === 'function') renderTerms();
+        if (typeof renderLaunch === 'function') renderLaunch();
+      }
+    })
+    .catch(() => {});
+}
 
 /* ── measured curve (1% tax, anti-snipe off, ETH quote) ─────────────── */
 const ANCHORS = [

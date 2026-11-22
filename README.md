@@ -139,7 +139,10 @@ without an image, and the creator can paste an existing `ipfs://` URI instead.
 
 ## The vault
 
-`packages/contracts/src/MigrationVault.sol` implements the migration:
+`packages/contracts/src/MigrationVault.sol` implements the migration, and
+`packages/contracts/src/VaultFactory.sol` deploys one vault per migration with
+CREATE2 — so the address is known before anything is deployed and the creator
+can verify the bytecode before signing.
 
 ```
 submitMigrationTerms → deposit → submitLaunchTerms → execute → claim
@@ -152,7 +155,7 @@ the execution cannot change anything. The distribution is a pull payment
 tree and no keeper in the middle.
 
 ```bash
-cd packages/contracts && forge test     # 23 tests
+cd packages/contracts && forge test     # 40 tests
 node packages/contracts/scripts/verify-frontend-signatures.mjs   # the frontend's signatures fit
 ```
 

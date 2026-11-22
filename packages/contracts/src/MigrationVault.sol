@@ -83,6 +83,7 @@ contract MigrationVault {
     error NothingToClaim();
     error NothingToRefund();
     error NotCreator();
+    error NotFactory();
     error SwapFailed();
     error RouteNotPrepared();
     error RouteExpired();
@@ -94,6 +95,7 @@ contract MigrationVault {
     /* ── events ───────────────────────────────────────────────────────── */
 
     event MigrationTermsSubmitted(
+        bytes32 indexed migrationId,
         address indexed oldToken,
         address indexed creator,
         uint16 taxBps,
@@ -102,11 +104,14 @@ contract MigrationVault {
         uint256 minCollected,
         uint256 supplySnapshot
     );
-    event LaunchTermsSubmitted(address indexed creator, bytes32 creatorSalt, address quoteToken, uint256 minSwapOut);
+    event LaunchTermsSubmitted(
+        bytes32 indexed migrationId, address indexed creator, bytes32 creatorSalt, address quoteToken, uint256 minSwapOut
+    );
     event Deposited(address indexed holder, uint256 amount, uint256 totalDeposited);
     event Refunded(address indexed holder, uint256 amount);
     event Cancelled(address indexed creator);
     event Executed(
+        bytes32 indexed migrationId,
         address indexed newToken,
         bytes32 indexed poolId,
         uint256 ethSwapped,
@@ -141,12 +146,17 @@ contract MigrationVault {
 
     /* ── immutable configuration ──────────────────────────────────────── */
 
-    address public immutable factory;
+    /// @notice The Clanker v5 factory the vault launches through.
+    address public immutable clankerFactory;
     address public immutable swapExecutor;
     address public immutable commissionRecipient;
     uint16 public immutable commissionBps;
     /// @notice The keeper that fetches the swap quote and prepares the route.
     address public immutable swapOperator;
+    /// @notice The VaultFactory that deployed this vault.
+    address public immutable deployer;
+    /// @notice The id of the migration this vault belongs to.
+    bytes32 public immutable migrationId;
 
     /* ── storage ──────────────────────────────────────────────────────── */
 
@@ -175,20 +185,27 @@ contract MigrationVault {
     uint256 public totalClaimed;
 
     constructor(
-        address factory_,
+        address clankerFactory_,
         address swapExecutor_,
         address commissionRecipient_,
         uint16 commissionBps_,
-        address swapOperator_
+        address swapOperator_,
+        address deployer_,
+        bytes32 migrationId_
     ) {
-        if (factory_ == address(0) || swapExecutor_ == address(0) || commissionRecipient_ == address(0)) {
+        // only the VaultFactory may deploy a vault, so the address the creator
+        // is given can always be checked against the factory
+        if (msg.sender != deployer_) revert NotFactory();
+        if (clankerFactory_ == address(0) || swapExecutor_ == address(0) || commissionRecipient_ == address(0)) {
             revert ZeroAddress();
         }
-        factory = factory_;
+        clankerFactory = clankerFactory_;
         swapExecutor = swapExecutor_;
         commissionRecipient = commissionRecipient_;
         commissionBps = commissionBps_;
         swapOperator = swapOperator_;
+        deployer = deployer_;
+        migrationId = migrationId_;
     }
 
     /* ── the swap route ───────────────────────────────────────────────── */
@@ -236,7 +253,14 @@ contract MigrationVault {
         minCollected = (supplySnapshot * terms.minSupplyBps) / BPS;
 
         emit MigrationTermsSubmitted(
-            terms.oldToken, terms.feeSlotRecipient, terms.taxBps, terms.minSupplyBps, terms.collectionDeadline, minCollected, supplySnapshot
+            migrationId,
+            terms.oldToken,
+            terms.feeSlotRecipient,
+            terms.taxBps,
+            terms.minSupplyBps,
+            terms.collectionDeadline,
+            minCollected,
+            supplySnapshot
         );
     }
 
@@ -308,7 +332,7 @@ contract MigrationVault {
 
         launchTerms = terms;
         launchTermsSet = true;
-        emit LaunchTermsSubmitted(migrationTerms.feeSlotRecipient, terms.creatorSalt, terms.quoteToken, terms.minSwapOut);
+        emit LaunchTermsSubmitted(migrationId, migrationTerms.feeSlotRecipient, terms.creatorSalt, terms.quoteToken, terms.minSwapOut);
     }
 
     /* ── the execution ────────────────────────────────────────────────── */
@@ -362,16 +386,16 @@ contract MigrationVault {
             routeData: launchTerms.routeData
         });
 
-        uint256 nativeLaunchFee = IClankerFactory(factory).nativeLaunchFee();
+        uint256 nativeLaunchFee = IClankerFactory(clankerFactory).nativeLaunchFee();
         (address token, bytes32 pid, uint256 tokensBought) =
-            IClankerFactory(factory).createLaunchAndBuy{value: prebuy + nativeLaunchFee}(params, buyParams);
+            IClankerFactory(clankerFactory).createLaunchAndBuy{value: prebuy + nativeLaunchFee}(params, buyParams);
 
         newToken = token;
         poolId = pid;
         totalDistributed = tokensBought;
         executed = true;
 
-        emit Executed(token, pid, ethSwapped, commission, prebuy, tokensBought, tokensBought);
+        emit Executed(migrationId, token, pid, ethSwapped, commission, prebuy, tokensBought, tokensBought);
     }
 
     /* ── the distribution ─────────────────────────────────────────────── */
@@ -511,7 +535,7 @@ contract MigrationVault {
             tokenContractURI: l.tokenContractURI,
             creatorSalt: l.creatorSalt,
             quoteToken: l.quoteToken,
-            expectedConfigVersion: IClankerFactory(factory).configVersion(),
+            expectedConfigVersion: IClankerFactory(clankerFactory).configVersion(),
             deadline: l.collectionDeadline,
             metadataEditable: l.metadataEditable,
             metadataKeys: l.metadataKeys,

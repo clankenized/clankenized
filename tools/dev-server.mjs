@@ -13,11 +13,13 @@ import { fileURLToPath } from 'node:url';
 import inspectHandler from '../api/inspect.js';
 import uploadHandler from '../api/upload.js';
 import prepareHandler from '../api/prepare.js';
+import vaultHandler from '../api/vault.js';
 
 const API_ROUTES = {
   '/api/inspect': inspectHandler,
   '/api/upload': uploadHandler,
   '/api/prepare': prepareHandler,
+  '/api/vault': vaultHandler,
 };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');

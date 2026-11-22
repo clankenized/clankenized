@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {MigrationVault} from "../src/MigrationVault.sol";
+import {VaultFactory} from "../src/VaultFactory.sol";
 import {MockERC20, MockNewToken} from "./mocks/MockTokens.sol";
 import {MockClankerFactory, MockSwapExecutor} from "./mocks/MockClanker.sol";
 import {IClankerFactory} from "../src/interfaces/IClankerFactory.sol";
@@ -11,7 +12,9 @@ contract MigrationVaultTest is Test {
     MockERC20 internal oldToken;
     MockClankerFactory internal factory;
     MockSwapExecutor internal executor;
+    VaultFactory internal vaultFactory;
     MigrationVault internal vault;
+    bytes32 internal migrationId = keccak256("migration-1");
 
     uint256 internal creatorPk = 0xA11CE;
     address internal creator;
@@ -31,7 +34,9 @@ contract MigrationVaultTest is Test {
         oldToken = new MockERC20();
         factory = new MockClankerFactory();
         executor = new MockSwapExecutor();
-        vault = new MigrationVault(address(factory), address(executor), commission, 100, operator); // 1% commission
+        // one vault per migration, deployed by the factory
+        vaultFactory = new VaultFactory(address(factory), address(executor), commission, 100, operator); // 1% commission
+        vault = MigrationVault(payable(vaultFactory.deployMigration(migrationId)));
 
         oldToken.mint(address(this), TOTAL_SUPPLY / 2);
         oldToken.mint(holder, TOTAL_SUPPLY / 2);

@@ -126,10 +126,14 @@ The contract that holds the old tokens, launches the new Clanker v5 token and
 hands the bought tokens back to the holders.
 
 ```
-src/MigrationVault.sol                   the vault
+src/MigrationVault.sol                   the vault — one instance per migration
+src/VaultFactory.sol                     deploys the vaults with CREATE2
 src/interfaces/IClankerFactory.sol        the slice of the Clanker v5 factory it uses
 src/interfaces/ISwapExecutor.sol          how the collected balance becomes ETH
-test/MigrationVault.t.sol                 22 tests
+src/swap/ZeroExSwapExecutor.sol           the 0x swap
+test/MigrationVault.t.sol                 the vault
+test/VaultFactory.t.sol                   the factory
+test/ZeroExSwapExecutor.fork.t.sol        the 0x flow against the real Base contracts
 test/mocks/                               the mock token, factory and swap executor
 scripts/verify-frontend-signatures.mjs    proves the frontend's signatures fit
 ```
@@ -155,9 +159,11 @@ signatures the vault rejects.
 
 ## Constructor
 
+The factory is deployed once:
+
 ```
 constructor(
-    address factory_,
+    address clankerFactory_,
     address swapExecutor_,
     address commissionRecipient_,
     uint16 commissionBps_,
@@ -165,13 +171,37 @@ constructor(
 )
 ```
 
+and it deploys the vaults:
+
+```
+deployMigration(bytes32 id) external returns (address vault)
+predictMigration(bytes32 id) public view returns (address)
+isMigrationVault(bytes32 id, address vault) external view returns (bool)
+```
+
+The vault itself takes the same configuration plus the factory and the id:
+
+```
+constructor(
+    address clankerFactory_,
+    address swapExecutor_,
+    address commissionRecipient_,
+    uint16 commissionBps_,
+    address swapOperator_,
+    address deployer_,
+    bytes32 migrationId_
+)
+```
+
 | argument | meaning |
 |---|---|
-| `factory_` | the Clanker v5 factory on Base (`0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0`) |
+| `clankerFactory_` | the Clanker v5 factory on Base (`0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0`) |
 | `swapExecutor_` | the contract that swaps the old tokens for ETH |
 | `commissionRecipient_` | where our 1% of the prebuy goes |
 | `commissionBps_` | our cut in basis points (100 = 1%) |
 | `swapOperator_` | the keeper that fetches the swap quote and prepares the route |
+| `deployer_` | the VaultFactory — the vault reverts when it is not the deployer |
+| `migrationId_` | the id of the migration, the CREATE2 salt |
 
 ## The lifecycle
 
@@ -313,13 +343,40 @@ The vault is not deployed yet. It needs:
 4. the 1% commission in basis points;
 5. the swap operator (the keeper that prepares the route).
 
-**One vault per migration.** The vault *is* the migration: it holds the terms,
-the deposits, the launch and the distribution for one migration only. That
-keeps the state clean, keeps the creator salt unique per migration (the salt
-scope is the vault address) and keeps the creator rights of the new token with
-the migration it belongs to. A shared vault would need a migration id in every
-signature and every call, and a bug in one migration would reach into the
-others.
+**One vault per migration, deployed by the VaultFactory.** The vault *is* the
+migration: it holds the terms, the deposits, the launch and the distribution
+for one migration only. That keeps the state clean, keeps the creator salt
+unique per migration (the salt scope is the vault address) and keeps the
+creator rights of the new token with the migration it belongs to. A shared
+vault would need a migration id in every signature and every call, and a bug in
+one migration would reach into the others.
+
+CREATE2 makes the address predictable:
+
+```
+migrationId  = keccak256(abi.encode(oldToken, attempt))   // the CREATE2 salt
+vaultAddress = factory.predictMigration(migrationId)        // known before the deployment
+factory.deployMigration(migrationId)                       // anyone can call it
+```
+
+So the creator gets the address **before anything is deployed**, checks the
+bytecode on a block explorer and signs against it. The check to make is
+`factory.isMigrationVault(id, address)` — the vault reverts when it is not
+deployed by the factory, so an address this factory did not deploy can never
+be a valid vault.
+
+The flow:
+
+```
+1. the creator picks the migration id
+2. the address is computed (predictMigration) — nothing is deployed yet
+3. the creator verifies the address and the bytecode
+4. the creator signs the migration terms against that address
+5. anyone calls deployMigration (the creator can pay the gas themselves)
+6. the holders deposit
+7. the creator signs the launch terms, the keeper prepares the route
+8. execute()
+```
 
 The runtime size is 13,134 bytes (the limit is 24,576), so it fits in a single
 transaction without a proxy.
