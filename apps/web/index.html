@@ -50,7 +50,7 @@
       <ol>
         <li class="step is-active" data-step="1"><span class="step-num">1</span><div><b>Source token</b><small>Pick the token to migrate</small></div></li>
         <li class="step" data-step="2"><span class="step-num">2</span><div><b>Terms</b><small>Tax, fee slot, commission</small></div></li>
-        <li class="step" data-step="3"><span class="step-num">3</span><div><b>Preflight</b><small>Simulated launch (no gas)</small></div></li>
+        <li class="step" data-step="3"><span class="step-num">3</span><div><b>Preflight</b><small>What the prebuy buys</small></div></li>
         <li class="step" data-step="4"><span class="step-num">4</span><div><b>Collect</b><small>Holders opt in</small></div></li>
         <li class="step" data-step="5"><span class="step-num">5</span><div><b>Execute</b><small>Swap → launch → distribute</small></div></li>
       </ol>
@@ -222,20 +222,20 @@
       <section class="panel" data-panel="3">
         <div class="panel-head">
           <h1>Preflight</h1>
-          <p class="lede">We simulate <code class="mono">createLaunchAndBuy</code> with <code class="mono">eth_call</code>. Nothing is deployed, no gas is spent — you see exactly what will happen before you sign.</p>
+          <p class="lede">An estimate of what a prebuy buys and how much of the fair value the holders keep. The real simulation runs at launch — once the token's identity is final it is replayed against the factory with <code class="mono">eth_call</code>. Nothing is deployed and no gas is spent at either point.</p>
         </div>
 
         <div class="grid-2">
           <div class="card">
-            <div class="card-title">Simulated launch</div>
+            <div class="card-title">Launch parameters</div>
             <div class="kv-list">
-              <div class="kv"><span>New token</span><b class="mono accent" id="newToken">0x…cccc</b></div>
-              <div class="kv"><span>Pool id</span><b class="mono" id="newPool">0x…</b></div>
+              <div class="kv"><span>New token</span><b class="mono accent" id="newToken">decided at launch</b></div>
+              <div class="kv"><span>Pool id</span><b class="mono" id="newPool">decided at launch</b></div>
               <div class="kv"><span>Quote</span><b>ETH (native)</b></div>
               <div class="kv"><span>Anti-snipe</span><b>disabled — launch buy is exempt anyway</b></div>
               <div class="kv"><span>Liquidity</span><b>locked forever (v5 hook blocks add/remove)</b></div>
             </div>
-            <div class="card-foot"><span class="hint">Salt is mined locally so the address ends with <code class="mono">cccc</code>.</span></div>
+            <div class="card-foot"><span class="hint">The salt is mined at launch, so the address ends with <code class="mono">cccc</code>.</span></div>
           </div>
 
           <div class="card">

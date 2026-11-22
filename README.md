@@ -106,13 +106,22 @@ Env: `CALLER`, `OLD_CREATOR`, `OLD_ADMIN`, `OUR_REV`, `TAX_BPS`, `CREATOR_SHARE`
 
 ## The creator's terms
 
-Everything the old creator controls — the new token's metadata, the tax rate,
-the fee slot, the minimum share of the old supply and the deadline — is hashed into one
-EIP-712 struct and signed with the creator's own wallet. The signature is what
-the vault stores: after that anybody can trigger the migration, but the terms
-can never be changed. See `docs/creator-terms.md`.
+The creator signs **twice**, at two different moments, and both signatures are
+EIP-712 typed data over the same domain (the vault address on Base):
 
-The frontend already builds, signs and exports that payload
+1. **MigrationTerms** — before the collection starts. Locks the tax rate, the
+   fee slot, the minimum share of the old supply and the deadline. Locking the
+   economics early is what stops the creator from raising the tax after seeing
+   how much was collected.
+2. **LaunchTerms** — just before the launch, with the money already in the
+   vault. Locks the identity of the new token: name, symbol, metadata and the
+   mined salt that decides its address.
+
+`execute()` takes no free parameters — the vault rebuilds Clanker's
+`LaunchParams` from the stored commitments, so whoever triggers the migration
+cannot change anything. See `docs/creator-terms.md`.
+
+The frontend already builds, signs and exports both payloads
 (`apps/web/terms.js`); the contract does not exist yet.
 
 ## Status
@@ -120,6 +129,11 @@ The frontend already builds, signs and exports that payload
 The UI reads real chain data through `/api/inspect` — the example token it loads
 (`0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC`, a live Clanker v5 token on Base) is read from
 the chain, so the name, symbol, supply, creator, fee slots, pool and liquidity are all real.
+
+`/api/prepare` goes one step further: it mines the salt off-chain, predicts the new
+token's address and pool id and simulates the whole `createLaunchAndBuy` with `eth_call`,
+so the numbers on the execute screen come from the factory itself.
+
 The migration itself is still a prototype — the numbers come from real simulations.
 
 Not built yet: the `MigrationVault` contract, the backend (aggregator swap, job state, salt
