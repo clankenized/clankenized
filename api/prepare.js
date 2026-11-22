@@ -208,7 +208,8 @@ export default async function handler(req, res) {
       holdersKeepPct: Number(keep.toFixed(1)),
       quoteStartTick: startTick,
       taxBps: Number(taxBps),
-      error,
+      // a 200 carries no error field at all
+      ...(error ? { error } : {}),
     });
   } catch (error) {
     let reason = null;
