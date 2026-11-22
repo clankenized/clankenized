@@ -2,7 +2,7 @@
  * GET /api/inspect?address=0x...
  *
  * Inspects a Base token for the Clankenized migration desk:
- *   - ERC-20 name / symbol / decimals
+ *   - ERC-20 name / symbol / decimals / total supply
  *   - best pool (DexScreener): liquidity, 24h volume, quote token, DEX
  *   - Clanker v5 tokens: creator rights + the pool's fee slots (recipient / admin / weight)
  *   - Clanker v4 tokens: token admin
@@ -21,6 +21,7 @@ const SEL = {
   name: '0x06fdde03',
   symbol: '0x95d89b41',
   decimals: '0x313ce567',
+  totalSupply: '0x18160ddd',
   tokenAdmin: '0xb7e1917c',        // Clanker v4 token
   isLaunchToken: '0xa5e7afc0',     // v5 factory
   creatorRights: '0x39b372a1',     // v5 factory
@@ -148,10 +149,11 @@ export default async function handler(req, res) {
     return;
   }
 
-  const [name, symbol, decimals] = await Promise.all([
+  const [name, symbol, decimals, supply] = await Promise.all([
     ethCall(address, SEL.name),
     ethCall(address, SEL.symbol),
     ethCall(address, SEL.decimals),
+    ethCall(address, SEL.totalSupply),
   ]);
 
   const pool = await bestPool(address);
@@ -160,6 +162,7 @@ export default async function handler(req, res) {
     name: decodeString(name),
     symbol: decodeString(symbol),
     decimals: decimals ? Number(BigInt('0x' + word(decimals, 0))) : null,
+    totalSupply: supply && supply !== '0x' ? BigInt('0x' + word(supply, 0)).toString() : null,
     pool,
     clankerVersion: null,
     creator: null,

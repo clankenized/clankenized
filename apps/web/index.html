@@ -197,18 +197,15 @@
 
         <div class="card">
           <div class="card-title">Collection window <span class="chip">set by creator</span></div>
-          <label class="field-label" for="minCollected">Minimum collected before the migration can run</label>
+          <label class="field-label" for="minSupplyPct">Minimum share of the old token's supply</label>
           <div class="input-row">
-            <input class="input mono" id="minCollected" type="number" min="0" step="0.01" value="0.25" />
-            <span class="suffix">ETH</span>
+            <input class="input mono" id="minSupplyPct" type="number" min="0" max="100" step="0.1" value="10" />
+            <span class="suffix">% of supply</span>
           </div>
-          <label class="field-label mt" for="collectionDeadline">Deadline</label>
+          <p class="hint" id="minSupplyReadout">—</p>
+          <label class="field-label mt" for="collectionDeadline">Deadline (UTC)</label>
           <input class="input" id="collectionDeadline" type="datetime-local" />
-          <label class="field-label mt" for="maxPrebuy">Maximum prebuy</label>
-          <div class="input-row">
-            <input class="input mono" id="maxPrebuy" type="number" min="0" step="0.01" value="1" />
-            <span class="suffix">ETH</span>
-          </div>
+          <p class="hint" id="deadlineReadout">—</p>
           <p class="note" id="windowNote"></p>
         </div>
 
@@ -303,7 +300,7 @@
           <div class="progress"><div class="progress-fill" id="optInFill" style="width:38%"></div></div>
           <div class="progress-meta"><span id="optInText">486 of 1,284 holders opted in</span><b id="optInValue">0.0621 ETH collected</b></div>
           <div class="kv-list">
-            <div class="kv"><span>Target (est. pool depth share)</span><b id="collectTarget">0.250 ETH</b></div>
+            <div class="kv"><span>Target (minimum share of supply)</span><b id="collectTarget">10% of supply</b></div>
             <div class="kv"><span>Vault address</span><b class="mono">0x9F3c…7B21</b></div>
             <div class="kv"><span>Approval method</span><b>Permit2 (gasless) or ERC-20 approve</b></div>
           </div>
@@ -313,7 +310,7 @@
           <div class="card-title">Recent opt-ins</div>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th>Holder</th><th>Tokens</th><th>Value @ pool</th><th>Status</th></tr></thead>
+              <thead><tr><th>Holder</th><th>Old tokens in</th><th>Value @ pool</th><th>New tokens</th><th>Status</th></tr></thead>
               <tbody id="holderRows"></tbody>
             </table>
           </div>
@@ -399,6 +396,7 @@
           <div class="kv"><span>New token</span><b class="mono" id="sumNew">—</b></div>
           <div class="kv"><span>Name / symbol</span><b id="sumMeta">—</b></div>
           <div class="kv"><span>Min collected</span><b id="sumMin">—</b></div>
+          <div class="kv"><span>Distribution</span><b id="sumShare">pro-rata</b></div>
           <div class="kv"><span>Deadline</span><b id="sumDeadline">—</b></div>
           <div class="kv"><span>Wallet</span><b class="mono" id="sumWallet">not connected</b></div>
         </div>

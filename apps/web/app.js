@@ -2,7 +2,7 @@ import {
   wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, toUnix, randomSaltSeed, VAULT_ADDRESS, NATIVE_TOKEN,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, randomSaltSeed, VAULT_ADDRESS, NATIVE_TOKEN,
 } from './terms.js';
 
 /* Clankenized — frontend prototype.
@@ -13,6 +13,10 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const short = (a) => a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-4) : a || '';
+const fmtNumber = (n) => {
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
+};
 
 /* ── mock source token ─────────────────────────────────────────────── */
 const TOKENS = {
@@ -21,12 +25,14 @@ const TOKENS = {
     launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'WETH', liq: 41820, vol: 9140, holders: 1284,
     creator: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d', admin: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d',
     addr: '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc',
+    supply: '1000000000000000000000000000', decimals: 18,
   },
   '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc': {
     name: 'Ufo', symbol: 'UFO', logo: 'U', version: 'Clanker v4', versionClass: 'badge-warn',
     launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'ETH', liq: 4000, vol: 0, holders: 12,
     creator: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf', admin: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf',
     addr: '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc',
+    supply: '1000000000000000000000000', decimals: 18,
   },
 };
 const DEMO = '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc';
@@ -201,6 +207,9 @@ async function detect() {
       ],
     }, { state: 'live data', live: true, status: 'Read live from Base mainnet.' });
     state.token.addr = raw;
+    state.token.supply = d.totalSupply || state.token.supply || '0';
+    state.token.decimals = d.decimals ?? state.token.decimals ?? 18;
+    state.token.symbol = d.symbol || state.token.symbol;
     syncCreatorAdmin();
   } catch (e) {
     $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';
@@ -295,9 +304,8 @@ function termsMessage() {
     saltSeed: state.saltSeed,
     quoteToken: NATIVE_TOKEN,
     antiSnipeEnabled: false,
-    minCollected: ethToWei($('#minCollected').value),
-    maxPrebuy: ethToWei($('#maxPrebuy').value),
-    collectionDeadline: toUnix($('#collectionDeadline').value),
+    minSupplyBps: String(Math.round(Number($('#minSupplyPct').value || 0) * 100)),
+    collectionDeadline: utcToUnix($('#collectionDeadline').value),
   };
 }
 
@@ -306,21 +314,35 @@ function renderTerms() {
   $('#slotRecipient').textContent = short(state.token.creator) || '—';
   $('#slotAdmin').textContent = short(state.token.admin) || '—';
 
-  const min = Number($('#minCollected').value || 0);
-  const max = Number($('#maxPrebuy').value || 0);
-  const deadline = $('#collectionDeadline').value;
-  const dl = deadline ? new Date(deadline) : null;
+  const pct = Number($('#minSupplyPct').value || 0);
+  const supply = BigInt(state.token.supply || '0');
+  const minTokens = (supply * BigInt(Math.round(pct * 100))) / 10n ** 4n;  // pct -> bps
+  const decimals = state.token.decimals ?? 18;
+  const shown = Number(minTokens) / 10 ** decimals;
 
   $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
-  $('#sumMin').textContent = min.toFixed(4) + ' ETH';
-  $('#sumDeadline').textContent = dl && !isNaN(dl) ? dl.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  $('#sumMin').textContent = `${pct}% of supply`;
+  $('#sumShare').textContent = 'pro-rata by deposit';
+
+  const deadline = $('#collectionDeadline').value;
+  const dl = deadline ? new Date(utcToUnix(deadline) * 1000) : null;
+  $('#sumDeadline').textContent = deadline ? formatUtc(deadline) : '—';
+
+  $('#minSupplyReadout').innerHTML = supply === 0n
+    ? 'The old token supply could not be read — enter the minimum in tokens instead once the supply is known.'
+    : `<b>${pct}%</b> of ${fmtNumber(shown)} ${state.token.symbol || 'tokens'} (supply ${fmtNumber(Number(supply) / 10 ** decimals)}). The vault snapshots the supply when the terms are submitted, so it cannot be inflated later.`;
+  $('#deadlineReadout').innerHTML = deadline && dl && !isNaN(dl)
+    ? `<b>${formatUtc(deadline)}</b> — that is ${dl.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })} in your own timezone.`
+    : 'Pick a date and time in UTC.';
 
   const warn = [];
-  if (max < min) warn.push('the maximum prebuy is below the minimum collected');
+  if (pct <= 0) warn.push('the minimum share is zero — the migration could run on an empty collection');
+  if (pct > 100) warn.push('the minimum share is above 100%');
   if (dl && !isNaN(dl) && dl.getTime() < Date.now()) warn.push('the deadline is in the past');
   $('#windowNote').innerHTML =
-    `The migration can only run once at least <b>${min.toFixed(4)} ETH</b> is collected and before the deadline. ` +
-    `If the deadline passes without the minimum, every holder can pull their tokens back — nothing is swapped before that point, so the refund is the full deposited amount.` +
+    `The migration can only run once at least <b>${pct}% of the old supply</b> (${fmtNumber(shown)} tokens) is collected and before the deadline. ` +
+    `The prebuy is not a free parameter — it is whatever the collection is worth, minus our 1% commission. ` +
+    `If the deadline passes without the minimum, every holder can pull their tokens back: nothing is swapped before that point, so the refund is the full deposited amount.` +
     (warn.length ? ` <b style="color:var(--warn)">${warn.join(' · ')}</b>` : '');
 
   renderSignStatus();
@@ -384,7 +406,7 @@ $('#btnCopyRequest').addEventListener('click', async () => {
 renderMetaRows();
 renderTerms();
 
-['#metaName', '#metaSymbol', '#metaURI', '#minCollected', '#maxPrebuy', '#collectionDeadline', '#metaEditable']
+['#metaName', '#metaSymbol', '#metaURI', '#minSupplyPct', '#collectionDeadline', '#metaEditable']
   .forEach((sel) => {
     const el = $(sel);
     if (el) el.addEventListener('input', () => { state.signed = null; renderTerms(); });
@@ -415,6 +437,8 @@ function renderPreflight() {
   el.textContent = impact;
   el.style.color = vs < 5 ? 'var(--accent)' : vs < 25 ? 'var(--warn)' : 'var(--bad)';
 
+  state.prebuyTokens = tokens;
+  renderHolders();
   $('#sumNote').textContent = `Holders keep ${keep.toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`;
   $('#sumNew').textContent = '0x2Fa9…CcCc';
 
@@ -476,20 +500,57 @@ function renderFlow(gross, commission, prebuy, tokens, keep) {
 
 /* ── holders / claims ──────────────────────────────────────────────── */
 const HOLDERS = [
-  ['0x3A91…c40e', '1,284,000', '$8,140', 'opted in'],
-  ['0x77B2…19af', '842,110', '$5,336', 'opted in'],
-  ['0x0Ec4…8b71', '511,980', '$3,244', 'opted in'],
-  ['0xB81f…5d02', '300,220', '$1,902', 'opted in'],
-  ['0x44D0…9a3e', '188,470', '$1,194', 'pending'],
-  ['0x9A12…f7c8', '96,300', '$610', 'pending'],
+  { addr: '0x3A91…c40e', tokens: 1284000, usd: 8140, status: 'opted in' },
+  { addr: '0x77B2…19af', tokens: 842110, usd: 5336, status: 'opted in' },
+  { addr: '0x0Ec4…8b71', tokens: 511980, usd: 3244, status: 'opted in' },
+  { addr: '0xB81f…5d02', tokens: 300220, usd: 1902, status: 'opted in' },
+  { addr: '0x44D0…9a3e', tokens: 188470, usd: 1194, status: 'pending' },
+  { addr: '0x9A12…f7c8', tokens: 96300, usd: 610, status: 'pending' },
 ];
-$('#holderRows').innerHTML = HOLDERS.map((h) => `
-  <tr><td class="mono">${h[0]}</td><td class="mono">${h[1]}</td><td>${h[2]}</td>
-  <td><span class="badge ${h[3] === 'opted in' ? 'badge-ok' : ''}">${h[3]}</span></td></tr>`).join('');
+const deposited = HOLDERS.filter((h) => h.status === 'opted in');
+const depositedTotal = deposited.reduce((sum, h) => sum + h.tokens, 0);
 
-$('#claimRows').innerHTML = HOLDERS.slice(0, 4).map((h) => `
-  <tr><td class="mono">${h[0]}</td><td class="mono">${h[1]}</td><td class="mono">${Math.round(+h[1].replace(/,/g, '') * 0.0000796).toLocaleString('en-US')}</td>
-  <td><button class="linkish">claim</button></td></tr>`).join('');
+/**
+ * How a holder's share of the new token is worked out.
+ *
+ * The prebuy buys `prebuyTokens` new tokens with the whole collected balance.
+ * Every holder gets the same average price, so their share is strictly
+ * proportional to what they put in:
+ *
+ *     newTokens_i = (deposit_i / totalDeposited) x prebuyTokens
+ *
+ * The vault stores these amounts in a merkle tree and holders claim them
+ * individually — the new token charges no transfer fee, so a claim delivers
+ * exactly the amount in the leaf.
+ */
+function shareOf(holder) {
+  const prebuyTokens = state.prebuyTokens || 0;
+  if (!depositedTotal || holder.status !== 'opted in') return null;
+  return (holder.tokens / depositedTotal) * prebuyTokens;
+}
+
+function renderHolders() {
+  $('#holderRows').innerHTML = HOLDERS.map((h) => {
+    const share = shareOf(h);
+    return `
+  <tr>
+    <td class="mono">${h.addr}</td>
+    <td class="mono">${h.tokens.toLocaleString('en-US')}</td>
+    <td>$${h.usd.toLocaleString('en-US')}</td>
+    <td class="mono">${share === null ? '—' : Math.round(share).toLocaleString('en-US')}</td>
+    <td><span class="badge ${h.status === 'opted in' ? 'badge-ok' : ''}">${h.status}</span></td>
+  </tr>`;
+  }).join('');
+
+  $('#claimRows').innerHTML = deposited.map((h) => {
+    const share = shareOf(h) || 0;
+    return `
+  <tr><td class="mono">${h.addr}</td><td class="mono">${h.tokens.toLocaleString('en-US')}</td>
+  <td class="mono">${Math.round(share).toLocaleString('en-US')}</td>
+  <td><button class="linkish">claim</button></td></tr>`;
+  }).join('');
+}
+renderHolders();
 
 /* ── theme ─────────────────────────────────────────────────────────── */
 $('#btnTheme').addEventListener('click', () => {

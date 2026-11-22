@@ -40,9 +40,8 @@ MigrationTerms(
   saltSeed            bytes32,
   quoteToken          address,    // 0x0 = native ETH
   antiSnipeEnabled    bool,       // false for migrations
-  minCollected        uint128,    // wei of the quote token
-  maxPrebuy           uint128,    // wei of the quote token
-  collectionDeadline  uint64      // unix seconds
+  minSupplyBps        uint16,     // minimum share of the old supply, in basis points
+  collectionDeadline  uint64      // unix seconds (UTC)
 )
 ```
 
@@ -59,7 +58,7 @@ implementation and must not be reordered.
 | `saltSeed` | mined into `LaunchParams.creatorSalt` (see below) |
 | `quoteToken` | `LaunchParams.quoteToken` and `LaunchBuyParams.fundingToken` |
 | `antiSnipeEnabled` | `LaunchParams.antiSnipeEnabled` |
-| `minCollected`, `maxPrebuy`, `collectionDeadline` | vault-only parameters — they never reach the factory |
+| `minSupplyBps`, `collectionDeadline` | vault-only parameters — they never reach the factory |
 | `oldToken` | vault-only — the token being migrated |
 
 ### The salt
@@ -97,7 +96,8 @@ Collecting ◄──────────────────────
 `execute()` may be called by **anyone**. It must:
 
 1. `require(state == Collecting)`
-2. `require(collectedValue >= minCollected)` — else `NotEnoughCollected()`
+2. `require(depositedOldTokens >= minSupplyBps * supplySnapshot / 10000)`
+   — else `NotEnoughCollected()`
 3. `require(now <= collectionDeadline)` — else `CollectionWindowClosed()`
 4. `require(now <= launchDeadline)` — the factory's own `deadline` field
 5. `require(commitment matches)` — tax, fee slots, metadata, salt seed, prebuy
@@ -107,19 +107,45 @@ Collecting ◄──────────────────────
    controlled)
 7. keep `commission = 1% of gross` for us, pass the remaining 99% to
    `createLaunchAndBuy` as the launch buy
-8. `require(prebuy >= minCollected - commission)` and `require(prebuy <= maxPrebuy)`
+8. `require(prebuy == gross - commission)` — the prebuy is derived, not chosen
 9. fix the merkle root of the distribution before handing out the new tokens
 
 One swap for the whole balance is not an optimisation, it is the mechanism: one
 swap means **one average price for every holder**. Splitting it would give the
 first depositor a good price and the last one a bad price.
 
-### The prebuy bound
+### The minimum is a share of the old supply, not an amount
 
-The creator's `maxPrebuy` caps how much of the collected value goes into the
-pool. Without it the executor could buy a huge amount with the holders' money
-and dilute them — the token supply is fixed, so a bigger prebuy means the
-holders' share of the pool is worth less.
+`minSupplyBps` is a percentage of the old token's supply (10% = 1000 bps). A
+percentage is launchpad-agnostic: it means the same thing for a token worth
+$10k and one worth $10M, and it does not need a price to be expressed.
+
+The vault **snapshots `totalSupply()` of the old token when the terms are
+submitted** and stores it next to the commitment. The threshold is then
+`minSupplyBps * snapshot / 10000`. The snapshot matters: without it the creator
+could mint the old supply after signing and make the threshold unreachable, or
+burn it and make the threshold trivially easy.
+
+### The prebuy is derived, never a free parameter
+
+There is no maximum-prebuy field any more, and there does not need to be one:
+
+```
+gross      = value of the collected old tokens after the swap
+commission = gross * 1%          (ours)
+prebuy     = gross - commission  (the factory's launch buy)
+```
+
+The prebuy is a **function of the collection**, so the executor has no freedom
+at all — they cannot pick an amount. The creator's `minSupplyBps` is what
+indirectly sizes it: a bigger minimum means a bigger prebuy.
+
+### The deadline is UTC
+
+`collectionDeadline` is unix seconds, and the creator picks the moment in
+**UTC** — the frontend labels the field "Deadline (UTC)", shows the value as
+`YYYY-MM-DD HH:MM UTC` and adds the equivalent in the reader's own timezone.
+The value is signed, so it cannot be reinterpreted later.
 
 ### The window
 
@@ -141,8 +167,8 @@ old token back to the holder — not a swap back.
 
 | trigger | what happens |
 |---|---|
-| `now > collectionDeadline` and `collected < minCollected` | refund window opens: every holder can call `claimRefund()` and gets their deposited amount back, minus the vault's gas |
-| `now > collectionDeadline` and `collected >= minCollected` | the migration is still allowed during a grace window (`collectionDeadline + grace`), then it turns into a refund |
+| `now > collectionDeadline` and `collected < minSupplyBps * snapshot / 10000` | refund window opens: every holder can call `claimRefund()` and gets their deposited amount back, minus the vault's gas |
+| `now > collectionDeadline` and the minimum was reached | the migration is still allowed during a grace window (`collectionDeadline + grace`), then it turns into a refund |
 | `execute()` reverts (swap failure, launch failure) | the whole transaction reverts, the vault keeps the old tokens, holders can retry or refund |
 | `execute()` succeeded | the new tokens are in the vault, the merkle root is fixed, holders claim the new token pro-rata |
 
@@ -153,14 +179,41 @@ gas, so a failed migration costs the holders nothing but the gas.
 Both live in the same signed commitment, so they cannot be changed after
 signing, and they cannot be changed independently of each other.
 
+## 4b. How each holder's share of the new token is worked out
+
+The prebuy buys `prebuyTokens` new tokens with the whole collected balance.
+Every holder must get **the same average price**, so the split is strictly
+proportional to what they put in:
+
+```
+newTokens_i = (deposit_i / totalDeposited) x prebuyTokens
+```
+
+The vault computes these amounts at execution time, fixes them in a **merkle
+tree** (leaf = `keccak256(abi.encode(account, amount))`) and each holder claims
+their own leaf with a Merkle proof.
+
+Verified on-chain detail: `TaxLaunchToken._transfer` is a plain balance move —
+**there is no fee on transfers**, the tax is only taken on swaps by the hook.
+So a claim delivers exactly the amount in the leaf, with no tax eaten.
+
+Two things worth knowing:
+
+- every transfer calls `setShare` on the dividend tracker, so a claim costs a
+  bit more gas than a plain ERC-20 transfer — the holder pays it, not the vault;
+- holders below the factory's `minimumDividendHolding` are excluded from the
+  dividend set. That is the v5 dividend rule, not a distribution problem.
+
 ## 5. What a third party can and cannot do
 
 | attack | protection |
 |---|---|
 | launch with a different tax / fee slot / metadata | the vault compares against the stored commitment and reverts |
-| launch with a bigger prebuy | `maxPrebuy` is committed |
+| launch with a bigger prebuy | impossible — the prebuy is derived from the collection, there is no parameter for it |
+| dilute the holders by minting the old supply | the vault snapshots `totalSupply()` when the terms are submitted |
 | swap through a malicious route | the route and the minimum output are committed |
 | steal the collected balance | the vault only sends funds to the committed swap path and to the factory; after that the merkle root binds the distribution |
+| change the swap route | the route and its minimum output are part of the commitment |
 | front-run the token address | the address is derived from the vault as creator + the mined salt; `LaunchSaltUsed` and `InvalidTokenAddressSuffix` block a copy |
 | re-point the fee slot later | **possible by design** — the fee slot admin is the old admin, that is the creator keeping control of their own token |
 | grief the collection window | the creator chose the deadline; a griefer can only wait, not change anything |

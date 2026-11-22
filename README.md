@@ -106,7 +106,7 @@ Env: `CALLER`, `OLD_CREATOR`, `OLD_ADMIN`, `OUR_REV`, `TAX_BPS`, `CREATOR_SHARE`
 ## The creator's terms
 
 Everything the old creator controls — the new token's metadata, the tax rate,
-the fee slot, the minimum collected amount and the deadline — is hashed into one
+the fee slot, the minimum share of the old supply and the deadline — is hashed into one
 EIP-712 struct and signed with the creator's own wallet. The signature is what
 the vault stores: after that anybody can trigger the migration, but the terms
 can never be changed. See `docs/creator-terms.md`.
