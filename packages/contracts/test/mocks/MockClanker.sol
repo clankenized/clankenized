@@ -88,7 +88,7 @@ contract MockSwapExecutor {
     error BadPrice();
     error TransferFailed();
 
-    function swap(address tokenIn, uint256 amountIn, uint256 minAmountOut, address recipient)
+    function swap(address tokenIn, uint256 amountIn, uint256 minAmountOut, address recipient, bytes calldata)
         external
         payable
         returns (uint256 amountOut)

@@ -537,6 +537,8 @@ $('#btnPrepare').addEventListener('click', async () => {
       name,
       symbol,
       uri: $('#metaURI').value.trim(),
+      imageUri: $('#metaImageUri').value.trim(),
+      description: $('#metaDescription').value.trim(),
       metaEditable: String($('#metaEditable').checked),
       meta: JSON.stringify(metaEntries()),
       taxBps: String(Math.round(state.tax * 100)),
@@ -552,6 +554,10 @@ $('#btnPrepare').addEventListener('click', async () => {
     state.launch.prepared = json;
     state.launch.salt = json.creatorSalt;
     state.launch.signed = null;
+    // the prepare pins the metadata json — show the URI it produced
+    if (json.tokenContractURI && !$('#metaURI').value.trim()) {
+      $('#metaURI').value = json.tokenContractURI;
+    }
     renderLaunch();
     toast('Launch prepared — ' + json.token, 'ok');
   } catch (error) {

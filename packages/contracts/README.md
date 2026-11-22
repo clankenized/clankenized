@@ -156,7 +156,13 @@ signatures the vault rejects.
 ## Constructor
 
 ```
-constructor(address factory_, address swapExecutor_, address commissionRecipient_, uint16 commissionBps_)
+constructor(
+    address factory_,
+    address swapExecutor_,
+    address commissionRecipient_,
+    uint16 commissionBps_,
+    address swapOperator_
+)
 ```
 
 | argument | meaning |
@@ -165,6 +171,7 @@ constructor(address factory_, address swapExecutor_, address commissionRecipient
 | `swapExecutor_` | the contract that swaps the old tokens for ETH |
 | `commissionRecipient_` | where our 1% of the prebuy goes |
 | `commissionBps_` | our cut in basis points (100 = 1%) |
+| `swapOperator_` | the keeper that fetches the swap quote and prepares the route |
 
 ## The lifecycle
 
@@ -217,32 +224,102 @@ deadline.
 The transfers are tax-free — Clanker's `TaxLaunchToken._transfer` is a plain
 balance move, the tax only applies to buys and sells.
 
-## The swap
+## The swap — 0x
 
-The vault never talks to a DEX:
+The vault never talks to a DEX. It calls a swap executor:
 
 ```solidity
 IERC20(oldToken).approve(swapExecutor, balance);
 uint256 ethBefore = address(this).balance;
-ISwapExecutor(swapExecutor).swap(oldToken, balance, launchTerms.minSwapOut, address(this));
+ISwapExecutor(swapExecutor).swap(oldToken, balance, launchTerms.minSwapOut, address(this), route);
 uint256 ethSwapped = address(this).balance - ethBefore;
 ```
 
-The executor pulls the old tokens, sells them and sends the ETH back to the
-vault. The slippage guard is the committed `minSwapOut`, so the executor cannot
-sell below the price the creator signed for.
+`ZeroExSwapExecutor` (`src/swap/ZeroExSwapExecutor.sol`) implements it with the
+0x Swap API's allowance-holder flow:
 
-An aggregator wrapper and a direct Uniswap v4 / Aerodrome router are both
-implementations of the same interface — the choice is made at deploy time.
+1. the executor pulls the old tokens from the vault (the vault approves the
+   executor, not the AllowanceHolder);
+2. it approves the **AllowanceHolder** — `0x0000000000001fF3684f28c67538d4D072C22734`
+   on Base — for exactly that amount. An allowance is never set on the Settler;
+3. it calls the AllowanceHolder with the route the 0x API returned in
+   `transaction.data` (an `exec(operator, token, amount, target, data)` call);
+   the AllowanceHolder stores the permit and the Settler consumes it with
+   `transferFrom` during the execution;
+4. it clears the approval, unwraps the WETH it received and sends the ETH to
+   the vault.
+
+### Why the route is prepared and not signed
+
+A 0x quote expires within seconds, so it cannot be part of the creator's
+signature. `prepareSwap(routeData, validUntil)` is called by the swap operator
+(or by the creator) right before the execution; the vault consumes the route
+once and rejects it after `validUntil`.
+
+Its freedom is bounded instead of removed:
+
+- the executor only ever calls the canonical AllowanceHolder — never a
+  free-form target;
+- it only ever sells `amountIn`, the amount the vault deposited;
+- the outcome is checked against `minSwapOut`, the floor the **creator signed**
+  in the launch terms — a route that pays less makes the whole transaction
+  revert.
+
+So the price is fixed by the creator, and the route is only the way to get
+there.
+
+### Environment variables
+
+| variable | where | what it is |
+|---|---|---|
+| `ZEROX_API_KEY` | the backend (Vercel) | the 0x Swap API key, needed for the quote |
+| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the backend (Vercel) | the IPFS pinning, a JWT is minted from them on every request |
+| `PINATA_JWT` | the backend (Vercel) | an alternative to the two above, but it expires after an hour |
+| `BASE_RPC_URL` | the backend | the Base RPC, for the simulation and the fork tests |
+
+### What the keeper has to do
+
+```
+1. GET https://api.0x.org/swap/allowance-holder/quote
+   ?chainId=8453&sellToken=<old token>&buyToken=<WETH>
+   &sellAmount=<amount>&taker=<executor>
+2. vault.prepareSwap(quote.transaction.data, quote.transaction.value ...)
+3. vault.execute()
+```
+
+The 0x API needs an API key. The quote has to name the **executor** as the
+taker, because the executor is the contract that holds the tokens when the
+AllowanceHolder pulls them.
+
+### The fork test
+
+`test/ZeroExSwapExecutor.fork.t.sol` runs the whole flow against the real
+AllowanceHolder and the real WETH on Base:
+
+```bash
+forge test --fork-url $BASE_RPC_URL --match-contract ZeroExSwapExecutorForkTest
+```
+
+It found a real bug while it was being written: the executor had no
+`receive()`, so the ETH from the unwrapped WETH could not land in it.
 
 ## Deploy
 
 The vault is not deployed yet. It needs:
 
 1. the Clanker v5 factory address on Base;
-2. a swap executor (an aggregator wrapper or a direct router wrapper);
+2. the swap executor — `ZeroExSwapExecutor`, deployed once and shared;
 3. our commission recipient;
-4. the 1% commission in basis points.
+4. the 1% commission in basis points;
+5. the swap operator (the keeper that prepares the route).
+
+**One vault per migration.** The vault *is* the migration: it holds the terms,
+the deposits, the launch and the distribution for one migration only. That
+keeps the state clean, keeps the creator salt unique per migration (the salt
+scope is the vault address) and keeps the creator rights of the new token with
+the migration it belongs to. A shared vault would need a migration id in every
+signature and every call, and a bug in one migration would reach into the
+others.
 
 The runtime size is 13,134 bytes (the limit is 24,576), so it fits in a single
 transaction without a proxy.

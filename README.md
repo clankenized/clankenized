@@ -124,6 +124,19 @@ cannot change anything. See `docs/creator-terms.md`.
 The frontend already builds, signs and exports both payloads
 (`apps/web/terms.js`); the contract does not exist yet.
 
+## Environment variables
+
+| variable | what it is |
+|---|---|
+| `BASE_RPC_URL` | the Base RPC — the simulation and the fork tests need it |
+| `ZEROX_API_KEY` | the 0x Swap API key — the backend fetches the swap quote with it |
+| `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the IPFS pinning (a JWT is minted from them per request, so they never expire) |
+| `PINATA_JWT` | an alternative to the two above — it expires after an hour |
+| `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
+
+Nothing is pinned and no quote is fetched without them: the token launches
+without an image, and the creator can paste an existing `ipfs://` URI instead.
+
 ## The vault
 
 `packages/contracts/src/MigrationVault.sol` implements the migration:

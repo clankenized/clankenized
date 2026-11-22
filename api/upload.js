@@ -1,20 +1,25 @@
 /**
- * POST /api/upload  — pins an image and returns its IPFS URI.
+ * POST /api/upload  — pins an image (or the metadata JSON) to IPFS.
  *
  * Body (JSON, base64):
  *   { filename: "logo.png", contentType: "image/png", dataBase64: "iVBOR..." }
+ * or
+ *   { json: { name: "Token", ticker: "TKN", ... } }
  *
  * The body is JSON rather than multipart on purpose: this function has no
  * dependencies, and a Vercel Node function does not parse multipart for you.
  * Base64 costs ~33% size, so images are capped at 3 MB.
  *
  * Targets, in order of preference:
- *   PINATA_JWT            -> api.pinata.cloud
- *   IPFS_API_URL          -> a self-hosted node, /api/v0/add?pin=true
+ *   PINATA_API_KEY + PINATA_SECRET_KEY -> api.pinata.cloud (a JWT is minted
+ *                                          on the fly, it expires after 1 h)
+ *   PINATA_JWT                         -> api.pinata.cloud (a ready-made JWT)
+ *   IPFS_API_URL                       -> a self-hosted node, /api/v0/add?pin=true
  *
  * With none of them set the endpoint answers 501 and the UI keeps the local
  * preview and asks for a URI instead.
  */
+import crypto from 'node:crypto';
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const ALLOWED = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/svg+xml'];
@@ -25,8 +30,30 @@ function decodeBase64(value) {
   return Buffer.from(clean, 'base64');
 }
 
-async function pinWithPinata({ filename, contentType, buffer }) {
-  const jwt = process.env.PINATA_JWT;
+/**
+ * Mint a Pinata JWT from the API key and the secret key.
+ * The JWT is `HS256({"sub": <api key>, "iat": now, "exp": now + 1 h})` signed
+ * with the secret key — the same thing Pinata's own dashboard generates, but
+ * it is refreshed on every request instead of expiring in the environment.
+ */
+export function pinataJwt() {
+  const ready = process.env.PINATA_JWT;
+  if (ready) return ready;
+
+  const key = process.env.PINATA_API_KEY;
+  const secret = process.env.PINATA_SECRET_KEY;
+  if (!key || !secret) return null;
+
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const head = encode({ typ: 'JWT', alg: 'HS256' });
+  const body = encode({ sub: key, iat: now, exp: now + 3600 });
+  const signature = crypto.createHmac('sha256', secret).update(`${head}.${body}`).digest('base64url');
+  return `${head}.${body}.${signature}`;
+}
+
+async function pinFileWithPinata({ filename, contentType, buffer }) {
+  const jwt = pinataJwt();
   if (!jwt) return null;
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: contentType }), filename);
@@ -35,6 +62,21 @@ async function pinWithPinata({ filename, contentType, buffer }) {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}` },
     body: form,
+  });
+  if (!res.ok) throw new Error(`pinata: ${res.status} ${await res.text()}`);
+  const json = await res.json();
+  const cid = json.IpfsHash || json.cid;
+  if (!cid) throw new Error('pinata: no cid in response');
+  return { cid, uri: `ipfs://${cid}`, gateway: `${process.env.PINATA_GATEWAY || 'https://gateway.pinata.cloud/ipfs/'}${cid}` };
+}
+
+async function pinJsonWithPinata(payload) {
+  const jwt = pinataJwt();
+  if (!jwt) return null;
+  const res = await fetch('https://api.pinata.cloud/pinning/pinJSONToIPFS', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pinataContent: payload, network: 'public' }),
   });
   if (!res.ok) throw new Error(`pinata: ${res.status} ${await res.text()}`);
   const json = await res.json();
@@ -58,6 +100,29 @@ async function pinWithIpfsNode({ filename, contentType, buffer }) {
   return { cid, uri: `ipfs://${cid}`, gateway: `${process.env.IPFS_GATEWAY || 'https://ipfs.io/ipfs/'}${cid}` };
 }
 
+/** Pin a JSON document through the same self-hosted node. */
+async function pinJsonWithIpfsNode(payload) {
+  const api = process.env.IPFS_API_URL;
+  if (!api) return null;
+  const headers = {};
+  if (process.env.IPFS_API_TOKEN) headers.Authorization = `Bearer ${process.env.IPFS_API_TOKEN}`;
+  const res = await fetch(`${api.replace(/\/$/, '')}/api/v0/add?pin=true`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`ipfs node: ${res.status} ${await res.text()}`);
+  const json = await res.json();
+  const cid = json.Hash || json.cid;
+  if (!cid) throw new Error('ipfs node: no hash in response');
+  return { cid, uri: `ipfs://${cid}`, gateway: `${process.env.IPFS_GATEWAY || 'https://ipfs.io/ipfs/'}${cid}` };
+}
+
+/** Pin a JSON document to IPFS — used for the token metadata. */
+export async function pinJson(payload) {
+  return (await pinJsonWithPinata(payload)) || (await pinJsonWithIpfsNode(payload));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'POST only' });
@@ -65,12 +130,31 @@ export default async function handler(req, res) {
   }
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-  const { filename, contentType, dataBase64 } = body;
+  const { filename, contentType, dataBase64, json } = body;
 
-  if (!dataBase64) {
-    res.status(400).json({ error: 'dataBase64 is required' });
+  // ── the metadata JSON ──
+  if (json && typeof json === 'object') {
+    try {
+      const pinned = (await pinJsonWithPinata(json)) || (await pinJsonWithIpfsNode(json));
+      if (!pinned) {
+        res.status(501).json({
+          error: 'no upload target configured',
+          hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_JWT) in the Vercel environment variables',
+        });
+        return;
+      }
+      res.status(200).json(pinned);
+    } catch (error) {
+      res.status(502).json({ error: String(error.message || error) });
+    }
     return;
   }
+
+  if (!dataBase64) {
+    res.status(400).json({ error: 'dataBase64 or json is required' });
+    return;
+  }
+
   if (contentType && !ALLOWED.includes(contentType.toLowerCase())) {
     res.status(415).json({ error: `unsupported image type: ${contentType}` });
     return;
@@ -88,11 +172,11 @@ export default async function handler(req, res) {
 
   const file = { filename: String(filename || 'image.png'), contentType: contentType || 'image/png', buffer };
   try {
-    const pinned = (await pinWithPinata(file)) || (await pinWithIpfsNode(file));
+    const pinned = (await pinFileWithPinata(file)) || (await pinWithIpfsNode(file));
     if (!pinned) {
       res.status(501).json({
         error: 'no upload target configured',
-        hint: 'set PINATA_JWT (or IPFS_API_URL) in the Vercel environment variables, or paste an existing IPFS/arweave URI instead',
+        hint: 'set PINATA_API_KEY and PINATA_SECRET_KEY (or PINATA_JWT) in the Vercel environment variables, or paste an existing IPFS/arweave URI instead',
       });
       return;
     }

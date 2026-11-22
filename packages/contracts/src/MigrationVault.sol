@@ -84,6 +84,10 @@ contract MigrationVault {
     error NothingToRefund();
     error NotCreator();
     error SwapFailed();
+    error RouteNotPrepared();
+    error RouteExpired();
+    error InvalidRoute();
+    error NotSwapPreparer();
     error TransferFailed();
     error FeeOnTransferToken();
 
@@ -112,6 +116,7 @@ contract MigrationVault {
         uint256 totalDistributed
     );
     event Claimed(address indexed holder, uint256 amount);
+    event SwapPrepared(address indexed by, uint256 validUntil);
     event DustSwept(address indexed to, uint256 amount);
 
     /* ── constants ────────────────────────────────────────────────────── */
@@ -140,6 +145,8 @@ contract MigrationVault {
     address public immutable swapExecutor;
     address public immutable commissionRecipient;
     uint16 public immutable commissionBps;
+    /// @notice The keeper that fetches the swap quote and prepares the route.
+    address public immutable swapOperator;
 
     /* ── storage ──────────────────────────────────────────────────────── */
 
@@ -155,6 +162,11 @@ contract MigrationVault {
     uint256 public totalDeposited;
     mapping(address => bool) public claimed;
 
+    /// @notice The prepared swap route — a 0x quote cannot be signed in advance.
+    bytes public preparedRoute;
+    uint256 public preparedRouteValidUntil;
+    bool public routePrepared;
+
     bool public cancelled;
     bool public executed;
     address public newToken;
@@ -162,7 +174,13 @@ contract MigrationVault {
     uint256 public totalDistributed;
     uint256 public totalClaimed;
 
-    constructor(address factory_, address swapExecutor_, address commissionRecipient_, uint16 commissionBps_) {
+    constructor(
+        address factory_,
+        address swapExecutor_,
+        address commissionRecipient_,
+        uint16 commissionBps_,
+        address swapOperator_
+    ) {
         if (factory_ == address(0) || swapExecutor_ == address(0) || commissionRecipient_ == address(0)) {
             revert ZeroAddress();
         }
@@ -170,6 +188,29 @@ contract MigrationVault {
         swapExecutor = swapExecutor_;
         commissionRecipient = commissionRecipient_;
         commissionBps = commissionBps_;
+        swapOperator = swapOperator_;
+    }
+
+    /* ── the swap route ───────────────────────────────────────────────── */
+
+    /**
+     * @notice Prepare the route that turns the collected balance into ETH.
+     * @dev A 0x quote expires within seconds, so it cannot be part of the
+     *      creator's signature. Its freedom is bounded instead: the executor
+     *      only ever calls the canonical AllowanceHolder, only ever sells the
+     *      deposited amount, and the vault rejects any outcome below the
+     *      creator-signed `minSwapOut`.
+     * @param validUntil The last timestamp the route may be used at.
+     */
+    function prepareSwap(bytes calldata routeData, uint256 validUntil) external {
+        if (msg.sender != swapOperator && msg.sender != migrationTerms.feeSlotRecipient) revert NotSwapPreparer();
+        if (routeData.length == 0) revert InvalidRoute();
+        if (validUntil <= block.timestamp || validUntil > block.timestamp + 10 minutes) revert InvalidRoute();
+
+        preparedRoute = routeData;
+        preparedRouteValidUntil = validUntil;
+        routePrepared = true;
+        emit SwapPrepared(msg.sender, validUntil);
     }
 
     /* ── the migration terms (signed before the collection) ───────────── */
@@ -291,9 +332,14 @@ contract MigrationVault {
         uint256 balance = IERC20(oldToken).balanceOf(address(this));
         if (balance == 0) revert ZeroAmount();
 
+        if (!routePrepared) revert RouteNotPrepared();
+        if (block.timestamp > preparedRouteValidUntil) revert RouteExpired();
+        bytes memory route = preparedRoute;
+        routePrepared = false; // one route per execution
+
         IERC20(oldToken).approve(swapExecutor, balance);
         uint256 ethBefore = address(this).balance;
-        ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, balance, launchTerms.minSwapOut, address(this));
+        ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, balance, launchTerms.minSwapOut, address(this), route);
         IERC20(oldToken).approve(swapExecutor, 0);
 
         uint256 ethSwapped = address(this).balance - ethBefore;

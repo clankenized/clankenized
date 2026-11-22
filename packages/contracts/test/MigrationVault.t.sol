@@ -18,6 +18,7 @@ contract MigrationVaultTest is Test {
     address internal admin = makeAddr("admin");
     address internal commission = makeAddr("commission");
     address internal holder = makeAddr("holder");
+    address internal operator = makeAddr("operator");
     uint256 internal constant TOTAL_SUPPLY = 2_000_000e18; // minted to the holder and to this contract
     uint256 internal constant MIN_COLLECTED = (TOTAL_SUPPLY * MIN_SUPPLY_BPS) / 10_000;
     uint16 internal constant TAX_BPS = 150; // 1.5%
@@ -30,7 +31,7 @@ contract MigrationVaultTest is Test {
         oldToken = new MockERC20();
         factory = new MockClankerFactory();
         executor = new MockSwapExecutor();
-        vault = new MigrationVault(address(factory), address(executor), commission, 100); // 1% commission
+        vault = new MigrationVault(address(factory), address(executor), commission, 100, operator); // 1% commission
 
         oldToken.mint(address(this), TOTAL_SUPPLY / 2);
         oldToken.mint(holder, TOTAL_SUPPLY / 2);
@@ -87,6 +88,11 @@ contract MigrationVaultTest is Test {
     function _submitLaunchTerms(uint64 deadline) internal {
         MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
         vault.submitLaunchTerms(terms, _sign(creatorPk, vault.launchTermsDigest(terms)));
+    }
+
+    function _prepareRoute() internal {
+        vm.prank(operator);
+        vault.prepareSwap(hex"1234", block.timestamp + 5 minutes);
     }
 
     function _deposit(address who, uint256 amount) internal {
@@ -273,6 +279,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 
@@ -298,6 +305,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 
@@ -376,6 +384,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 
@@ -395,6 +404,66 @@ contract MigrationVaultTest is Test {
         vault.execute();
     }
 
+    /* ── the swap route ───────────────────────────────────────────────── */
+
+    function test_RevertWhen_SomebodyElsePreparesTheRoute() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        vm.prank(holder);
+        vm.expectRevert(MigrationVault.NotSwapPreparer.selector);
+        vault.prepareSwap(hex"1234", block.timestamp + 5 minutes);
+    }
+
+    function test_TheCreatorCanPrepareTheRoute() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        vm.prank(creator);
+        vault.prepareSwap(hex"1234", block.timestamp + 5 minutes);
+        assertTrue(vault.routePrepared());
+    }
+
+    function test_RevertWhen_TheRouteIsEmptyOrTooFarInTheFuture() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        vm.prank(operator);
+        vm.expectRevert(MigrationVault.InvalidRoute.selector);
+        vault.prepareSwap("", block.timestamp + 5 minutes);
+
+        vm.prank(operator);
+        vm.expectRevert(MigrationVault.InvalidRoute.selector);
+        vault.prepareSwap(hex"1234", block.timestamp + 1 hours);
+
+        vm.prank(operator);
+        vm.expectRevert(MigrationVault.InvalidRoute.selector);
+        vault.prepareSwap(hex"1234", block.timestamp);
+    }
+
+    function test_RevertWhen_TheExecutionHasNoPreparedRoute() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vm.expectRevert(MigrationVault.RouteNotPrepared.selector);
+        vault.execute();
+    }
+
+    function test_RevertWhen_TheRouteHasExpired() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        vm.warp(block.timestamp + 6 minutes);
+
+        vm.expectRevert(MigrationVault.RouteExpired.selector);
+        vault.execute();
+    }
+
     /* ── the distribution ─────────────────────────────────────────────── */
 
     function test_Claim_IsProRata() public {
@@ -406,6 +475,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _deposit(holder2, MIN_COLLECTED * 3); // 3x more
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 
@@ -425,6 +495,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 
@@ -451,6 +522,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
+        _prepareRoute();
 
         vault.execute();
 

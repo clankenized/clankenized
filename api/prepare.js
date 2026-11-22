@@ -21,6 +21,7 @@ import {
 } from 'viem';
 import { base } from 'viem/chains';
 import { TAX_ADDRESSES, TaxRWAERC20LaunchpadFactory_abi as FAB, mineTaxSalt } from 'clanker-sdk/v5';
+import { pinJson } from './upload.js';
 
 const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
 const A = TAX_ADDRESSES[8453];
@@ -58,6 +59,11 @@ export default async function handler(req, res) {
   const taxBps = BigInt(Math.round(num(q.taxBps, 150)));
   const feeRecipient = asAddress(String(q.feeRecipient || ''), zeroAddress);
   const feeAdmin = asAddress(String(q.feeAdmin || ''), zeroAddress);
+  if (feeRecipient === zeroAddress) {
+    // the factory needs a creator fee recipient — the old creator
+    res.status(400).json({ error: 'the old creator address is unknown — read it from the token first' });
+    return;
+  }
   const collectedEth = num(q.collected, 0);
   const deadline = BigInt(Math.round(num(q.deadline, Math.floor(Date.now() / 1000) + 1200)));
   // q.meta is a JSON array of [key, value] pairs — kept as pairs so the two
@@ -70,6 +76,8 @@ export default async function handler(req, res) {
   const metaKeys = entries.map((p) => String(p[0]).trim());
   const metaValues = entries.map((p) => String(p[1] ?? '').trim());
   const metaEditable = String(q.metaEditable ?? 'true') === 'true';
+  const imageUri = String(q.imageUri || '').trim();
+  const description = String(q.description || '').trim();
   // the slippage guard for the old-token -> ETH swap (0 = no guard)
   const minSwapOut = BigInt(Math.round(num(q.minSwapOut, 0)));
 
@@ -87,6 +95,26 @@ export default async function handler(req, res) {
     { recipient: feeRecipient, admin: feeAdmin, relativeWeightBps: 10000n, isCreator: false },
   ];
 
+  // the metadata JSON is pinned here, once the name and symbol are final —
+  // this is the second pin of the full Clanker parity (image + metadata)
+  let tokenContractURI = String(q.uri || '').trim();
+  if (!tokenContractURI && imageUri) {
+    try {
+      const metadata = {
+        name: tokenName,
+        ticker: tokenSymbol,
+        description,
+        image: imageUri,
+        content: { mime: 'image/png', uri: imageUri },
+      };
+      const pinned = await pinJson(metadata);
+      tokenContractURI = pinned ? pinned.uri : '';
+    } catch (error) {
+      // the token can still launch without a metadata URI
+      console.warn('[clankenized] could not pin the metadata json:', error.message);
+    }
+  }
+
   try {
     const configVersion = await client.readContract({ address: A.factory, abi: FAB, functionName: 'configVersion' });
     const tokenDeployer = await client.readContract({ address: A.factory, abi: FAB, functionName: 'tokenDeployer' });
@@ -96,7 +124,7 @@ export default async function handler(req, res) {
       feeSlots,
       tokenName,
       tokenSymbol,
-      tokenContractURI: String(q.uri || '').trim(),
+      tokenContractURI,
       creatorSalt: '0x' + '11'.repeat(32),
       quoteToken: zeroAddress,
       expectedConfigVersion: configVersion,
@@ -159,6 +187,7 @@ export default async function handler(req, res) {
       provisional: vault === PLACEHOLDER_VAULT,
       vault,
       creatorSalt: mined.creatorSalt,
+      tokenContractURI,
       routeData,
       minSwapOut: minSwapOut.toString(),
       token: mined.token,
