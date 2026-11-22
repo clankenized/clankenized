@@ -26,6 +26,7 @@ const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.pub
 const ZEROX_KEY = process.env.ZEROX_API_KEY || '';
 const KEEPER_KEY = process.env.KEEPER_PRIVATE_KEY || process.env.CLANKENIZED_PK || '';
 const WETH = '0x4200000000000000000000000000000000000006';
+const ALLOWANCE_HOLDER = '0x0000000000001fF3684f28c67538d4D072C22734';
 
 const publicClient = createPublicClient({ chain: base, transport: http(RPC) });
 
@@ -53,6 +54,26 @@ async function fetchQuote({ sellToken, sellAmount, taker }) {
     throw error;
   }
   return json;
+}
+
+/**
+ * The calldata of a quote.
+ *
+ * The 0x API v2 nests it under `transaction` — the older shape had it at the
+ * top level, so both are read.
+ */
+function routeOf(quote) {
+  return quote?.transaction?.data || quote?.data || null;
+}
+
+/** The ETH value the route needs. */
+function valueOf(quote) {
+  const value = quote?.transaction?.value ?? quote?.value ?? 0;
+  try {
+    return BigInt(value);
+  } catch {
+    return 0n;
+  }
 }
 
 export default async function handler(req, res) {
@@ -146,14 +167,24 @@ export default async function handler(req, res) {
 
     // 1. the quote — it expires in seconds, so it is fetched right here
     const quote = await fetchQuote({ sellToken: oldToken, sellAmount: balance, taker: executor });
-    if (!isHex(quote.data || '')) {
+    const routeData = routeOf(quote);
+    if (!isHex(routeData || '')) {
       res.status(502).json({ error: 'the 0x quote came back without calldata', detail: quote });
       return;
     }
 
-    const expiry = Number(quote.expiry || 0);
+    // the route has to call the AllowanceHolder — that is the only address the
+    // executor is allowed to call
+    const target = quote?.transaction?.to || quote?.to;
+    if (target && target.toLowerCase() !== ALLOWANCE_HOLDER.toLowerCase()) {
+      res.status(502).json({ error: 'the 0x quote does not call the AllowanceHolder', target });
+      return;
+    }
+
+    // the quote has no expiry field: the permit inside it carries its own, so
+    // the window stays short — the route is consumed within seconds
     const now = Math.floor(Date.now() / 1000);
-    const validUntil = expiry > now ? Math.min(expiry, now + 600) : now + 120;
+    const validUntil = now + 300;
 
     const walletClient = createWalletClient({ account, chain: base, transport: http(RPC) });
 
@@ -162,7 +193,7 @@ export default async function handler(req, res) {
       address: vault,
       abi: VAULT_ABI,
       functionName: 'prepareSwap',
-      args: [quote.data, BigInt(validUntil)],
+      args: [routeData, BigInt(validUntil)],
     });
     await publicClient.waitForTransactionReceipt({ hash: prepareHash });
 
@@ -172,7 +203,7 @@ export default async function handler(req, res) {
       abi: VAULT_ABI,
       functionName: 'execute',
       args: [],
-      value: BigInt(quote.value || 0),
+      value: valueOf(quote),
     });
     const receipt = await publicClient.waitForTransactionReceipt({ hash: executeHash });
 
