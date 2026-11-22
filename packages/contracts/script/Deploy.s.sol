@@ -28,7 +28,12 @@ contract Deploy is Script {
 
     function run() external returns (ZeroExSwapExecutor swapExecutor, VaultFactory vaultFactory) {
         // the key comes from the environment — never hardcoded, never printed
-        uint256 deployerKey = vm.envUint(vm.envOr("CLANKENIZED_PK", vm.envOr("KEEPER_PRIVATE_KEY", "")));
+        uint256 deployerKey;
+        try vm.envUint("CLANKENIZED_PK") returns (uint256 key) {
+            deployerKey = key;
+        } catch {
+            deployerKey = vm.envUint("KEEPER_PRIVATE_KEY");
+        }
         address deployer = vm.addr(deployerKey);
         // where the commission goes — the deployer by default
         address commissionRecipient = vm.envOr("COMMISSION_RECIPIENT", deployer);
