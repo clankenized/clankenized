@@ -163,6 +163,11 @@ export default async function handler(req, res) {
         address: A.factory, abi: FAB, functionName: 'createLaunchAndBuy',
         args: [launchParams, { fundingToken: zeroAddress, amountIn, minAmountOut: 1n, routeData }],
         value: amountIn, account: vault,
+        // The vault holds the swap proceeds when the migration really runs.
+        // In the preview it has nothing yet, and the node refuses a call
+        // from an account that cannot pay for the value it sends — so the
+        // balance is overridden for the simulation only.
+        stateOverride: [{ address: vault, balance: amountIn + 10n ** 18n }],
       });
       // viem already decodes the return value for us
       const decoded = result.result
