@@ -52,6 +52,26 @@ export function runKeeper(vault) {
   return post('/api/keeper', { vault });
 }
 
+/** The stored record of a migration — the signed terms and the metadata. */
+export function readMigrationRecord(id) {
+  return get('/api/migrations', { id });
+}
+
+/** The list of the migrations. */
+export function listMigrations(limit = 50) {
+  return get('/api/migrations', { list: '1', limit: String(limit) });
+}
+
+/** Store the signed migration terms, so the migration survives this tab. */
+export function saveMigrationRecord(record) {
+  return post('/api/migrations', record);
+}
+
+/** Store the signed launch terms. */
+export function saveLaunchTerms(id, launchTerms, metadata) {
+  return post('/api/migrations', { id, launchTerms, metadata });
+}
+
 const toHex = (value) => {
   const asBigInt = BigInt(value || 0);
   return '0x' + asBigInt.toString(16);

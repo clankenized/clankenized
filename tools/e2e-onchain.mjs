@@ -23,14 +23,20 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { chromium } from '/usr/local/lib/node_modules/playwright/index.mjs';
+import { createMigrationsTable, dropMigrationsTable, freePort } from './test-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
 const CONTRACTS = path.join(ROOT, 'packages', 'contracts');
 const RPC = process.env.RPC_URL || 'http://127.0.0.1:8545';
-const PORT = Number(process.env.PORT || (8900 + Math.floor(Math.random() * 80)));
-const APP = `http://127.0.0.1:${PORT}`;
+let PORT = Number(process.env.PORT || 0);   // 0 = a free port, picked at startup
+let APP = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.SHOTS || '/workspace/shots';
+const SUPABASE_URL = String(process.env.SUPABASE_URL || '');
+const SERVICE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+const PAT = process.env.SUPABASE_PAT || '';
+const TABLE = process.env.MIGRATIONS_TABLE || 'clankenized_migrations_e2e';
+const WITH_DB = Boolean(SUPABASE_URL && SERVICE_KEY && PAT);
 
 const CREATOR_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const creator = privateKeyToAccount(CREATOR_KEY);
@@ -89,7 +95,17 @@ const vault = await publicClient.readContract({
 
 console.log(`vaultFactory ${vaultFactory}\nvault        ${vault}\noldToken     ${oldToken}\ncreator      ${creator.address}\n`);
 
+/* ── the migration record table ──────────────────────────────────────── */
+if (WITH_DB) {
+  await createMigrationsTable(TABLE, { pat: PAT, url: SUPABASE_URL });
+  console.log(`table public.${TABLE} ready`);
+}
+
 /* ── the dev server ──────────────────────────────────────────────────── */
+if (!PORT) PORT = await freePort();
+APP = `http://127.0.0.1:${PORT}`;
+const WALLET_PORT = await freePort();
+
 const server = spawn('node', [path.join(ROOT, 'tools', 'dev-server.mjs')], {
   env: {
     ...process.env,
@@ -97,6 +113,9 @@ const server = spawn('node', [path.join(ROOT, 'tools', 'dev-server.mjs')], {
     BASE_RPC_URL: RPC,
     VAULT_FACTORY_ADDRESS: vaultFactory,
     ZEROX_API_KEY: process.env.ZEROX_API_KEY || '',
+    SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
+    MIGRATIONS_TABLE: TABLE,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -222,7 +241,7 @@ page.on('response', async (r) => {
 const helper = spawn('node', [path.join(HERE, 'e2e-wallet.mjs')], {
   env: {
     ...process.env,
-    PORT: String(PORT + 1),
+    PORT: String(WALLET_PORT),
     RPC_URL: RPC,
     WALLET_KEY: CREATOR_KEY,
   },
@@ -231,7 +250,7 @@ const helper = spawn('node', [path.join(HERE, 'e2e-wallet.mjs')], {
 helper.stderr.on('data', (d) => process.stderr.write(`[wallet] ${d}`));
 for (let i = 0; i < 40; i++) {
   try {
-    const res = await fetch(`http://127.0.0.1:${PORT + 1}/health`);
+    const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/health`);
     if (res.ok) break;
   } catch { /* not up yet */ }
   await new Promise((r) => setTimeout(r, 250));
@@ -240,18 +259,18 @@ for (let i = 0; i < 40; i++) {
 // the browser talks to the helper through the dev server
 await page.route('**/api/sign', async (route) => {
   const body = route.request().postDataJSON();
-  const res = await fetch(`http://127.0.0.1:${PORT + 1}/sign`, {
+  const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/sign`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
 });
 await page.route('**/api/receipt*', async (route) => {
   const hash = new URL(route.request().url()).searchParams.get('hash');
-  const res = await fetch(`http://127.0.0.1:${PORT + 1}/receipt?hash=${hash}`);
+  const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/receipt?hash=${hash}`);
   await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
 });
 await page.route('**/api/block', async (route) => {
-  const res = await fetch(`http://127.0.0.1:${PORT + 1}/block`);
+  const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/block`);
   await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
 });
 
@@ -301,6 +320,21 @@ if (!(signedPreview || '').includes('MigrationTerms')) {
   const toasts = await page.$$eval('.toast', (els) => els.map((e) => e.textContent));
   console.log('   toasts:', toasts);
   console.log('   console:', consoleAll.slice(-10));
+}
+
+// the record is stored, so the holders get a link
+if (WITH_DB) {
+  await page.waitForTimeout(1500);
+  const share = await page.textContent('#shareLink');
+  check('the migration link is shown', (share || '').includes(migrationId), (share || '').slice(0, 80));
+
+  const record = await page.evaluate(async (id) => {
+    const res = await fetch(`/api/migrations?id=${id}`);
+    const json = await res.json().catch(() => ({}));
+    return { status: res.status, creator: json.record?.creator, signed: Boolean(json.record?.migration_terms?.signature) };
+  }, migrationId);
+  check('the record is stored with the signed terms', record.status === 200 && record.signed,
+    JSON.stringify(record));
 }
 
 // the vault is already deployed on this fork, so the submit button is there
@@ -380,6 +414,25 @@ if (submitLaunchVisible) {
   check('the vault stored the launch terms', launchOnChain === true);
 }
 
+// the holders open the link and get the migration
+if (WITH_DB) {
+  const holderPage = await ctx.newPage();
+  const holderErrors = [];
+  holderPage.on('pageerror', (e) => holderErrors.push(String(e)));
+  await holderPage.goto(`${APP}/?id=${migrationId}`, { waitUntil: 'domcontentloaded' });
+  await holderPage.waitForTimeout(4000);
+  const holderVault = await holderPage.textContent('#vaultAddress');
+  check('the shared link opens the migration', (holderVault || '').toLowerCase().includes(vault.slice(0, 10).toLowerCase()),
+    `${holderVault} · expected ${vault}`);
+  const creatorField = await holderPage.inputValue('#srcCreator');
+  check('the creator comes from the record', (creatorField || '').toLowerCase() === creator.address.toLowerCase(),
+    creatorField || '');
+  const holderErrorsText = holderErrors.length ? holderErrors : 'none';
+  console.log('   holder page errors:', holderErrorsText);
+  await holderPage.screenshot({ path: path.join(SHOTS, 'e2e-onchain-holder.png'), fullPage: false });
+  await holderPage.close();
+}
+
 await page.screenshot({ path: path.join(SHOTS, 'e2e-onchain.png'), fullPage: false });
 
 console.log('\nconsole errors:', consoleErrors.length ? consoleErrors : 'none');
@@ -388,6 +441,10 @@ if (consoleErrors.length) failures.push('console errors');
 await browser.close();
 helper.kill('SIGKILL');
 stop();
+if (WITH_DB) {
+  await dropMigrationsTable(TABLE, { pat: PAT, url: SUPABASE_URL });
+  console.log(`table public.${TABLE} dropped`);
+}
 
 console.log(`\n${failures.length ? 'FAILURES: ' + failures.join(', ') : 'all checks passed'}`);
 process.exit(failures.length ? 1 : 0);

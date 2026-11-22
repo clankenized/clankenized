@@ -136,6 +136,8 @@ The frontend already builds, signs and exports both payloads
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
 | `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0xBe6b0e07D0986c93470FADf44200ECC643FFb47C` |
 | `KEEPER_PRIVATE_KEY` | the swap operator key — the keeper prepares the route and runs the migration (it falls back to `CLANKENIZED_PK`) |
+| `SUPABASE_URL` | the Supabase project that holds the migration records |
+| `SUPABASE_SERVICE_ROLE_KEY` | the service role key — the only writer of the records table |
 
 Nothing is pinned and no quote is fetched without them: the token launches
 without an image, and the creator can paste an existing `ipfs://` URI instead.
@@ -180,6 +182,32 @@ and the wallet sends it. That keeps one implementation of the ABI.
 | `POST /api/keeper` | the keeper: 0x quote → `prepareSwap` → `execute` |
 | `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch |
 | `POST /api/upload` | pin the image and the metadata JSON to IPFS |
+
+## The migration record
+
+The chain is the source of truth about the money. The **migration record** is the
+index: it keeps the signed terms and makes the migrations listable, which the
+chain cannot do (the free tier caps `eth_getLogs` at ten blocks).
+
+| endpoint | what it does |
+|---|---|
+| `POST /api/migrations` | store the signed migration terms — the API recovers the signer from the signature and refuses anybody else |
+| `POST /api/migrations` | store the signed launch terms (`launchTerms` in the body) |
+| `GET /api/migrations?id=0x…` | the record of one migration |
+| `GET /api/migrations?list=1` | the list of the migrations |
+
+The schema is `supabase/migrations/20260722_01_migrations_table.sql`. The table
+has row level security: everybody may read a migration, only the service role
+(the API) may write one.
+
+A migration is addressed by its id, so the holders get a link:
+
+```
+https://<host>/?id=0x79ccd98f…   → the migration, loaded from the record
+```
+
+The creator signs the terms, the record keeps them, and anybody can submit them
+to the vault — the creator's signature is the permission, not their presence.
 
 ## The flow
 

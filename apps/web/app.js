@@ -3,10 +3,11 @@ import {
   selectProvider,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN, TERM_TYPES,
 } from './terms.js';
 import {
   readMigration, readState, readBalance, sendTx, runKeeper,
+  readMigrationRecord, saveMigrationRecord, saveLaunchTerms,
 } from './chain.js';
 
 /* Clankenized — frontend prototype.
@@ -90,6 +91,8 @@ const state = {
   vault: { id: '', address: '', deployed: false, factory: '' },
   // what the chain says about the vault
   chain: null,
+  // the stored record of this migration, when it was loaded from the index
+  record: null,
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -272,6 +275,8 @@ async function refreshVaultState() {
   if (!state.vault.address) return;
   try {
     state.chain = await readState(state.vault.address, wallet.address || '');
+    // the chain knows whether the vault is deployed
+    state.vault.deployed = Boolean(state.chain.deployed);
     renderVault();
     renderCollection();
     renderLaunch();
@@ -317,6 +322,17 @@ function renderVault(error) {
   const submitBtn = $('#btnSubmitTerms');
   if (deployBtn) deployBtn.hidden = v.deployed;
   if (submitBtn) submitBtn.hidden = !v.deployed || !state.signed;
+
+  // the link the holders get
+  const linkEl = $('#shareLink');
+  if (linkEl) {
+    const link = shareLink();
+    linkEl.innerHTML = link
+      ? `<a href="${link}" class="mono">${link}</a>`
+      : '—';
+  }
+  const copyBtn = $('#btnCopyLink');
+  if (copyBtn) copyBtn.hidden = !v.id;
 }
 
 $('#btnDeployVault')?.addEventListener('click', async () => {
@@ -353,6 +369,128 @@ $('#btnSubmitTerms')?.addEventListener('click', async () => {
   } finally {
     btn.disabled = false;
     btn.textContent = 'Submit the migration terms';
+  }
+});
+
+/* ── the migration record ────────────────────────────────────────────── */
+/* A migration is addressed by its id — the CREATE2 salt. The record keeps
+ * the signed terms and the metadata, so the migration survives the browser
+ * that created it: anybody can submit the terms, and the holders get a link
+ * that opens the migration instead of an empty form. */
+
+const MIGRATION_ID = (new URLSearchParams(location.search).get('id') || '').trim();
+
+/** The unix timestamp as the deadline input wants it — UTC, always. */
+function unixToUtcInput(value) {
+  const ms = typeof value === 'number' ? value * 1000 : Date.parse(value);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+/** Open a migration from its record. */
+async function loadMigration(id) {
+  try {
+    const { record } = await readMigrationRecord(id);
+    if (!record) throw new Error('no such migration');
+
+    state.record = record;
+    state.token.addr = record.old_token;
+    state.token.creator = record.creator;
+    state.token.admin = record.fee_slot_admin || record.creator;
+    state.tax = Number(record.tax_bps || 0) / 100;
+
+    setVaultAddress(record.vault);
+    state.vault = { id: record.id, address: record.vault, deployed: false, factory: '' };
+
+    $('#minSupplyPct').value = String(Number(record.min_supply_bps || 0) / 100);
+    const deadline = unixToUtcInput(record.collection_deadline);
+    if (deadline) $('#collectionDeadline').value = deadline;
+    $('#srcCreator').value = record.creator;
+    $('#srcAdmin').value = state.token.admin;
+
+    if (record.migration_terms) {
+      state.signed = {
+        domain: { name: 'Clankenized', version: '1', chainId: 8453, verifyingContract: record.vault },
+        types: TERM_TYPES,
+        primaryType: 'MigrationTerms',
+        message: record.migration_terms.message,
+        signature: record.migration_terms.signature,
+        signer: record.creator,
+      };
+    }
+    if (record.metadata) {
+      const meta = record.metadata;
+      if (meta.name) $('#metaName').value = meta.name;
+      if (meta.symbol) $('#metaSymbol').value = meta.symbol;
+      if (meta.uri) $('#metaURI').value = meta.uri;
+      if (meta.image) $('#metaImageUri').value = meta.image;
+      if (meta.description) $('#metaDescription').value = meta.description;
+    }
+
+    renderTerms();
+    renderLaunch();
+    renderVault();
+    await refreshVaultState();
+    toast('Migration loaded — ' + short(record.old_token), 'ok');
+  } catch (error) {
+    console.warn('[clankenized] could not load the migration:', error.message);
+    toast(error.message || 'Could not load the migration', 'bad');
+  }
+}
+
+/** Store the signed terms, so the migration is not lost with this tab. */
+async function storeRecord(kind) {
+  if (!state.vault.id) return;
+  try {
+    if (kind === 'launch') {
+      if (!state.launch.signed) return;
+      await saveLaunchTerms(state.vault.id, {
+        message: state.launch.signed.message,
+        signature: state.launch.signed.signature,
+      }, {
+        name: $('#metaName').value.trim(),
+        symbol: $('#metaSymbol').value.trim(),
+        uri: $('#metaURI').value.trim(),
+        image: $('#metaImageUri').value.trim(),
+        description: $('#metaDescription').value.trim(),
+      });
+    } else {
+      if (!state.signed) return;
+      await saveMigrationRecord({
+        id: state.vault.id,
+        oldToken: state.token.addr,
+        attempt: 0,
+        vault: state.vault.address,
+        creator: state.token.creator,
+        terms: { message: state.signed.message, signature: state.signed.signature },
+      });
+    }
+    renderVault();
+  } catch (error) {
+    // the migration still works on chain — only the index is missing
+    console.warn('[clankenized] the migration record was not stored:', error.message);
+    toast('The migration record could not be stored — the migration itself still works', 'bad');
+  }
+}
+
+/** The link the holders get. */
+function shareLink() {
+  if (!state.vault.id) return '';
+  const url = new URL(location.origin + location.pathname);
+  url.searchParams.set('id', state.vault.id);
+  return url.toString();
+}
+
+$('#btnCopyLink')?.addEventListener('click', async () => {
+  const link = shareLink();
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Migration link copied', 'ok');
+  } catch {
+    toast('Clipboard blocked — the link is shown above', 'bad');
   }
 });
 
@@ -581,6 +719,7 @@ $('#btnSignTerms').addEventListener('click', async () => {
     state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address);
     renderTerms();
     toast('Migration terms signed by ' + short(creator), 'ok');
+    await storeRecord('migration');
   } catch (error) {
     toast(error.message || 'Signing was rejected', 'bad');
   }
@@ -734,6 +873,7 @@ $('#btnSignLaunch').addEventListener('click', async () => {
     state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address);
     renderLaunch();
     toast('Launch terms signed by ' + short(creator), 'ok');
+    await storeRecord('launch');
   } catch (error) {
     toast(error.message || 'Signing was rejected', 'bad');
   }
@@ -1120,7 +1260,12 @@ $('#btnTheme').addEventListener('click', () => {
 });
 
 /* ── init ──────────────────────────────────────────────────────────── */
-detect();
+// a migration opens from its record (?id=0x…); otherwise the form starts empty
+if (MIGRATION_ID) {
+  detect().then(() => loadMigration(MIGRATION_ID));
+} else {
+  detect();
+}
 renderTax();
 renderPreflight();
 // log-scale slider: 0..1000 maps to 0.01 .. 5 ETH
