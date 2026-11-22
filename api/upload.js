@@ -55,6 +55,29 @@ export function pinataJwt() {
   return `${head}.${body}.${signature}`;
 }
 
+
+/**
+ * Turn a Pinata error into something the person setting the keys can act on.
+ * "token signature is invalid" means the API key is known but the secret does
+ * not belong to it — the usual cause is a secret from another account or a
+ * key that was rotated.
+ */
+function pinataError(status, body) {
+  let reason = '';
+  try {
+    reason = JSON.parse(body)?.error?.reason || '';
+  } catch { /* not json */ }
+  if (status === 401) {
+    const error = new Error('the Pinata credentials are not accepted');
+    error.hint = reason === 'INVALID_CREDENTIALS'
+      ? 'the API key is valid but the secret does not match it — copy the "Secret Key" of that key in the Pinata dashboard (Developer → API Keys), without spaces'
+      : 'check PINATA_API_KEY and PINATA_API_KEY_SECRET in the environment';
+    error.detail = body.slice(0, 200);
+    return error;
+  }
+  return new Error(`pinata: ${status} ${body.slice(0, 200)}`);
+}
+
 async function pinFileWithPinata({ filename, contentType, buffer }) {
   const jwt = pinataJwt();
   if (!jwt) return null;
@@ -66,7 +89,7 @@ async function pinFileWithPinata({ filename, contentType, buffer }) {
     headers: { Authorization: `Bearer ${jwt}` },
     body: form,
   });
-  if (!res.ok) throw new Error(`pinata: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw pinataError(res.status, await res.text());
   const json = await res.json();
   const cid = json.IpfsHash || json.cid;
   if (!cid) throw new Error('pinata: no cid in response');
@@ -81,7 +104,7 @@ async function pinJsonWithPinata(payload) {
     headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ pinataContent: payload, network: 'public' }),
   });
-  if (!res.ok) throw new Error(`pinata: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw pinataError(res.status, await res.text());
   const json = await res.json();
   const cid = json.IpfsHash || json.cid;
   if (!cid) throw new Error('pinata: no cid in response');
@@ -185,6 +208,6 @@ export default async function handler(req, res) {
     }
     res.status(200).json(pinned);
   } catch (error) {
-    res.status(502).json({ error: String(error.message || error) });
+    res.status(502).json({ error: String(error.message || error), hint: error.hint });
   }
 }
