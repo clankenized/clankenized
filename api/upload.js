@@ -58,6 +58,15 @@ export function pinataJwts() {
   const key = String(process.env.PINATA_API_KEY || '').trim();
   // Pinata calls it "Secret Key"; both names are accepted
   const secret = String(process.env.PINATA_SECRET_KEY || process.env.PINATA_API_KEY_SECRET || '').trim();
+
+  // Pinata hands out a ready-made JWT with every API key — that token IS the
+  // bearer token, it must not be signed again. It is often pasted into the
+  // secret field, so it is recognised by its shape.
+  const tokens = [];
+  if (isJwt(key)) tokens.push(key);
+  if (isJwt(secret)) tokens.push(secret);
+  if (tokens.length) return tokens;
+
   if (!key || !secret) return [];
 
   const now = Math.floor(Date.now() / 1000);
@@ -68,7 +77,13 @@ export function pinataJwts() {
     const signature = crypto.createHmac('sha256', signingKey).update(`${head}.${body}`).digest('base64url');
     return `${head}.${body}.${signature}`;
   };
+  // the second one covers a pair that was pasted the wrong way round
   return [mint(key, secret), mint(secret, key)];
+}
+
+/** A JSON web token: three base64url parts. */
+function isJwt(value) {
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
 }
 
 
