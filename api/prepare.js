@@ -70,6 +70,8 @@ export default async function handler(req, res) {
   const metaKeys = entries.map((p) => String(p[0]).trim());
   const metaValues = entries.map((p) => String(p[1] ?? '').trim());
   const metaEditable = String(q.metaEditable ?? 'true') === 'true';
+  // the slippage guard for the old-token -> ETH swap (0 = no guard)
+  const minSwapOut = BigInt(Math.round(num(q.minSwapOut, 0)));
 
   const taxConfiguration = {
     buyTaxRate: taxBps * (TAX_SCALE / 100n),   // bps -> 1e-6 scale
@@ -157,6 +159,8 @@ export default async function handler(req, res) {
       provisional: vault === PLACEHOLDER_VAULT,
       vault,
       creatorSalt: mined.creatorSalt,
+      routeData,
+      minSwapOut: minSwapOut.toString(),
       token: mined.token,
       poolId: simulation ? simulation.poolId : null,
       collectedEth: collectedEth.toFixed(6),

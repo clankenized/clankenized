@@ -67,6 +67,8 @@ is in the vault. It fixes the token that actually goes live.
 | `quoteToken` | `address` | the quote asset — `0x0` means native ETH |
 | `antiSnipeEnabled` | `bool` | always `false` for migrations |
 | `collectionDeadline` | `uint64` | the same deadline — the launch cannot outlive it |
+| `routeData` | `bytes` | the encoded swap route for the launch buy |
+| `minSwapOut` | `uint256` | the slippage guard for the old-token → ETH swap, in wei |
 
 **Why the metadata is decided late.** The token's name, symbol and image are
 not a promise to the holders — they are the identity of the thing the holders
@@ -81,6 +83,31 @@ address — depends on them. The vault address is the miner's caller, so the
 salt's scope matches the account that will actually launch.
 
 ---
+
+## The vault
+
+`packages/contracts/src/MigrationVault.sol` implements exactly this. The
+lifecycle:
+
+```
+submitMigrationTerms(terms, signature)   the creator signs; the supply is snapshotted
+        ↓
+deposit(amount)                          the holders opt in (approve + deposit)
+        ↓
+submitLaunchTerms(terms, signature)      the creator signs; only above the minimum
+        ↓
+execute()                                swap → launch + prebuy → the distribution opens
+        ↓
+claim()                                  every holder pulls their pro-rata share
+```
+
+`cancel()` lets the creator stop the migration; after that (or after the
+deadline without the minimum) `refund()` returns the deposit untouched,
+because nothing is swapped before `execute()`.
+
+The contract is dependency-free — no OpenZeppelin, no external libraries — and
+`execute()` takes **no arguments**: the free parameters of the previous design
+were replaced by the two commitments.
 
 ## What the executor cannot change
 
@@ -99,9 +126,16 @@ expectedConfigVersion= factory.configVersion()
 deadline             = LaunchTerms.collectionDeadline
 metadataEditable     = LaunchTerms
 metadataKeys/Values  = LaunchTerms
+routeData            = LaunchTerms
 taxConfiguration     = from MigrationTerms.taxBps
-antiSnipeEnabled     = false
+antiSnipeEnabled     = LaunchTerms
 ```
+
+The swap that turns the collected balance into ETH is delegated to a
+`swapExecutor` contract: the vault approves it for the old tokens and asks it
+for ETH with the committed `minSwapOut` as the guard. Which implementation sits
+behind it — an aggregator wrapper (0x, 1inch, Odos) or a direct Uniswap v4 /
+Aerodrome router — is a deployment decision, so the route stays open.
 
 The prebuy is also derived, not chosen:
 

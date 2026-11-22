@@ -124,6 +124,27 @@ cannot change anything. See `docs/creator-terms.md`.
 The frontend already builds, signs and exports both payloads
 (`apps/web/terms.js`); the contract does not exist yet.
 
+## The vault
+
+`packages/contracts/src/MigrationVault.sol` implements the migration:
+
+```
+submitMigrationTerms → deposit → submitLaunchTerms → execute → claim
+```
+
+It is dependency-free and `execute()` takes no arguments — the vault rebuilds
+the Clanker `LaunchParams` from the two stored commitments, so whoever triggers
+the execution cannot change anything. The distribution is a pull payment
+(`share = totalDistributed * deposit / totalDeposited`), so there is no merkle
+tree and no keeper in the middle.
+
+```bash
+cd packages/contracts && forge test     # 23 tests
+node packages/contracts/scripts/verify-frontend-signatures.mjs   # the frontend's signatures fit
+```
+
+See `packages/contracts/README.md`.
+
 ## Status
 
 The UI reads real chain data through `/api/inspect` — the example token it loads
@@ -136,8 +157,9 @@ so the numbers on the execute screen come from the factory itself.
 
 The migration itself is still a prototype — the numbers come from real simulations.
 
-Not built yet: the `MigrationVault` contract, the backend (aggregator swap, job state, salt
-mining) and the signed execution.
+Not built yet: the swap executor (aggregator or direct router — the vault's interface is
+ready, the implementation is not), the backend job state and the deployment of the vault
+itself.
 
 ## Verified Clanker v5 facts (Base, 2026-11-21)
 

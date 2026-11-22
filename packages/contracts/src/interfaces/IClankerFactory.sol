@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+/**
+ * @title IClankerFactory
+ * @notice The slice of the Clanker v5 factory that the vault needs.
+ * @dev Only the v5 tax-launchpad factory on Base is supported.
+ */
+interface IClankerFactory {
+    struct FeeSlotInput {
+        address recipient;
+        address admin;
+        uint16 relativeWeightBps;
+        bool isCreator;
+    }
+
+    struct TaxConfiguration {
+        uint32 buyTaxRate;
+        uint32 sellTaxRate;
+        uint32 creatorAllocationShare;
+        uint32 burnAllocationShare;
+        uint32 dividendAllocationShare;
+        uint32 integratorAllocationShare;
+        uint32 minimumDividendHolding;
+    }
+
+    struct LaunchParams {
+        address creator;
+        FeeSlotInput[] feeSlots;
+        string tokenName;
+        string tokenSymbol;
+        string tokenContractURI;
+        bytes32 creatorSalt;
+        address quoteToken;
+        uint64 expectedConfigVersion;
+        uint64 deadline;
+        bool metadataEditable;
+        string[] metadataKeys;
+        string[] metadataValues;
+        TaxConfiguration taxConfiguration;
+        address creatorFeeRecipient;
+        address integratorFeeRecipient;
+        bool antiSnipeEnabled;
+    }
+
+    struct LaunchBuyParams {
+        address fundingToken;
+        uint256 amountIn;
+        uint256 minAmountOut;
+        bytes routeData;
+    }
+
+    function configVersion() external view returns (uint64);
+
+    function nativeLaunchFee() external view returns (uint256);
+
+    function tokenDeployer() external view returns (address);
+
+    function createLaunchAndBuy(LaunchParams calldata launchParams, LaunchBuyParams calldata launchBuyParams)
+        external
+        payable
+        returns (address token, bytes32 poolId, uint256 tokensBought);
+
+    function launchTokenInitCodeHash(LaunchParams calldata launchParams) external view returns (bytes32);
+}

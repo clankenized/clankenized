@@ -1,0 +1,170 @@
+/**
+ * Verifies that the signatures the frontend produces (viem / EIP-712, using the
+ * very struct from apps/web/terms.js) are accepted by the deployed contract.
+ *
+ *   1. the EIP-712 digest from viem == the digest the vault computes
+ *   2. a migration terms signature signed by viem is accepted
+ *   3. a launch terms signature signed by viem is accepted
+ *
+ * Run against a local anvil:
+ *   anvil --port 8545 &
+ *   node packages/contracts/scripts/verify-frontend-signatures.mjs
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  createPublicClient, createWalletClient, http, parseAbi, parseUnits,
+  hashTypedData, defineChain, zeroAddress,
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { TERM_TYPES } from '../../../apps/web/terms.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(HERE, '..');
+const RPC = process.env.RPC_URL || 'http://127.0.0.1:8545';
+
+const chain = defineChain({
+  id: 31337,
+  name: 'anvil',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: [RPC] } },
+});
+
+const creator = privateKeyToAccount('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
+const holder = privateKeyToAccount('0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d');
+
+const artifact = (name, file = name) => JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'out', `${file}.sol`, `${name}.json`), 'utf8'),
+);
+
+const vaultArtifact = artifact('MigrationVault');
+const tokenArtifact = artifact('MockERC20', 'MockTokens');
+const factoryArtifact = artifact('MockClankerFactory', 'MockClanker');
+const executorArtifact = artifact('MockSwapExecutor', 'MockClanker');
+
+const publicClient = createPublicClient({ chain, transport: http(RPC) });
+const walletClient = createWalletClient({ chain, transport: http(RPC), account: creator });
+
+const deploy = async (art, args = []) => {
+  const hash = await walletClient.deployContract({
+    abi: art.abi,
+    bytecode: art.bytecode.object,
+    args,
+  });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  return receipt.contractAddress;
+};
+
+const failures = [];
+const check = (label, ok, extra = '') => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'}  ${label}${extra ? ' — ' + extra : ''}`);
+  if (!ok) failures.push(label);
+};
+
+/* ── deploy ──────────────────────────────────────────────────────────── */
+const factory = await deploy(factoryArtifact);
+const executor = await deploy(executorArtifact);
+const vault = await deploy(vaultArtifact, [factory, executor, creator.address, 100]);
+const oldToken = await deploy(tokenArtifact);
+console.log(`vault    ${vault}\nfactory  ${factory}\nexecutor ${executor}\noldToken ${oldToken}\n`);
+
+const vaultAbi = vaultArtifact.abi;
+const tokenAbi = tokenArtifact.abi;
+
+/* ── 1. the digests have to match ────────────────────────────────────── */
+const deadline = String(Math.floor(Date.now() / 1000) + 86400);
+const migrationTerms = {
+  oldToken,
+  taxBps: 150,
+  feeSlotRecipient: creator.address,
+  feeSlotAdmin: holder.address,
+  minSupplyBps: 1000,
+  collectionDeadline: deadline,
+};
+const launchTerms = {
+  oldToken,
+  tokenName: 'Migrated',
+  tokenSymbol: 'MIG',
+  tokenContractURI: 'ipfs://Qm-test',
+  metadataEditable: true,
+  metadataKeys: ['description'],
+  metadataValues: ['migrated token'],
+  creatorSalt: '0x' + '11'.repeat(32),
+  quoteToken: zeroAddress,
+  antiSnipeEnabled: false,
+  collectionDeadline: deadline,
+  routeData: '0x1234',
+  minSwapOut: '0',
+};
+
+const domain = { name: 'Clankenized', version: '1', chainId: chain.id, verifyingContract: vault };
+const types = TERM_TYPES;
+
+const migrationDigest = hashTypedData({ domain, types, primaryType: 'MigrationTerms', message: migrationTerms });
+const launchDigest = hashTypedData({ domain, types, primaryType: 'LaunchTerms', message: launchTerms });
+
+const onChainMigration = await publicClient.readContract({
+  address: vault, abi: vaultAbi, functionName: 'migrationTermsDigest', args: [migrationTerms],
+});
+const onChainLaunch = await publicClient.readContract({
+  address: vault, abi: vaultAbi, functionName: 'launchTermsDigest', args: [launchTerms],
+});
+
+check('migration terms digest matches', migrationDigest === onChainMigration, `${migrationDigest}`);
+check('launch terms digest matches', launchDigest === onChainLaunch, `${launchDigest}`);
+
+/* ── 2. the migration terms signature is accepted ────────────────────── */
+// the old token has to exist before the terms are submitted — the vault
+// snapshots its supply at that moment
+const minted = parseUnits('1000000', 18);
+await walletClient.writeContract({
+  address: oldToken, abi: tokenAbi, functionName: 'mint', args: [holder.address, minted],
+});
+
+const migrationSignature = await creator.signTypedData({
+  domain, types, primaryType: 'MigrationTerms', message: migrationTerms,
+});
+const submitTerms = await walletClient.writeContract({
+  address: vault, abi: vaultAbi, functionName: 'submitMigrationTerms',
+  args: [migrationTerms, migrationSignature],
+});
+await publicClient.waitForTransactionReceipt({ hash: submitTerms });
+const stored = await publicClient.readContract({ address: vault, abi: vaultAbi, functionName: 'migrationTerms' });
+check(
+  'the vault stored the migration terms',
+  Number(stored[1]) === 150 && stored[2].toLowerCase() === creator.address.toLowerCase(),
+  `taxBps=${stored[1]} creator=${stored[2]}`,
+);
+
+/* ── 3. the launch terms signature is accepted ───────────────────────── */
+const holderClient = createWalletClient({ chain, transport: http(RPC), account: holder });
+// the holder deposits the way a real holder would: approve, then deposit()
+await holderClient.writeContract({
+  address: oldToken, abi: tokenAbi, functionName: 'approve', args: [vault, minted],
+});
+const depositHash = await holderClient.writeContract({
+  address: vault, abi: vaultAbi, functionName: 'deposit', args: [minted],
+});
+await publicClient.waitForTransactionReceipt({ hash: depositHash });
+const status = await publicClient.readContract({ address: vault, abi: vaultAbi, functionName: 'depositStatus' });
+check('the deposit reached the minimum', status[2] === true, `deposited=${status[0]} required=${status[1]}`);
+
+const launchSignature = await creator.signTypedData({
+  domain, types, primaryType: 'LaunchTerms', message: launchTerms,
+});
+let launchAccepted = true;
+try {
+  const submitLaunch = await walletClient.writeContract({
+    address: vault, abi: vaultAbi, functionName: 'submitLaunchTerms',
+    args: [launchTerms, launchSignature],
+  });
+  await publicClient.waitForTransactionReceipt({ hash: submitLaunch });
+} catch (error) {
+  launchAccepted = false;
+  console.log('   submitLaunchTerms failed:', error.shortMessage || error.message);
+}
+check('the launch terms signature is accepted', launchAccepted);
+
+console.log(`\n${failures.length ? 'FAILURES: ' + failures.join(', ') : 'all checks passed'}`);
+process.exit(failures.length ? 1 : 0);

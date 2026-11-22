@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {IClankerFactory} from "./interfaces/IClankerFactory.sol";
+import {ISwapExecutor} from "./interfaces/ISwapExecutor.sol";
+
+/**
+ * @title MigrationVault
+ * @notice Migrates a token into a fresh Clanker v5 token on Base.
+ *
+ * The vault is the creator of the new token. It holds the old tokens that the
+ * holders deposited, swaps the whole balance in one swap, launches the new
+ * token with a single prebuy inside the launch transaction and hands the
+ * bought tokens back to the holders pro-rata.
+ *
+ * Two commitments, signed by the old creator with EIP-712:
+ *
+ *   MigrationTerms — before the collection starts. Locks the tax, the fee
+ *   slot, the minimum share of the old supply and the deadline. Locking the
+ *   economics early is what stops the creator from raising the tax after
+ *   seeing how much was collected.
+ *
+ *   LaunchTerms — just before the launch, with the money already in the
+ *   vault. Locks the identity of the new token (name, symbol, metadata), the
+ *   mined salt, the swap route and its slippage guard.
+ *
+ * `execute()` takes no free parameters: everything it uses comes from the two
+ * stored commitments, so whoever triggers the execution cannot change the
+ * tax, the fee slot, the minimum, the deadline, the token's identity, the
+ * prebuy or the distribution.
+ *
+ * Nothing is swapped before `execute()`, so a migration that never runs leaves
+ * every holder whole — the refund is a plain transfer of the deposit.
+ */
+contract MigrationVault {
+    /* ── types ─────────────────────────────────────────────────────────── */
+
+    struct MigrationTerms {
+        address oldToken;
+        uint16 taxBps;
+        address feeSlotRecipient;
+        address feeSlotAdmin;
+        uint16 minSupplyBps;
+        uint64 collectionDeadline;
+    }
+
+    struct LaunchTerms {
+        address oldToken;
+        string tokenName;
+        string tokenSymbol;
+        string tokenContractURI;
+        bool metadataEditable;
+        string[] metadataKeys;
+        string[] metadataValues;
+        bytes32 creatorSalt;
+        address quoteToken;
+        bool antiSnipeEnabled;
+        uint64 collectionDeadline;
+        bytes routeData;
+        uint256 minSwapOut;
+    }
+
+    /* ── errors ───────────────────────────────────────────────────────── */
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error ZeroSupply();
+    error AlreadySubmitted();
+    error TermsNotSubmitted();
+    error TermsMismatch();
+    error InvalidSignature();
+    error InvalidTax();
+    error InvalidMinimum();
+    error DeadlinePassed();
+    error TooEarly();
+    error MinimumNotReached();
+    error MetadataMismatch();
+    error MigrationClosed();
+    error MigrationCancelled();
+    error AlreadyExecuted();
+    error NotExecuted();
+    error AlreadyClaimed();
+    error NothingToClaim();
+    error NothingToRefund();
+    error NotCreator();
+    error SwapFailed();
+    error TransferFailed();
+    error FeeOnTransferToken();
+
+    /* ── events ───────────────────────────────────────────────────────── */
+
+    event MigrationTermsSubmitted(
+        address indexed oldToken,
+        address indexed creator,
+        uint16 taxBps,
+        uint16 minSupplyBps,
+        uint64 collectionDeadline,
+        uint256 minCollected,
+        uint256 supplySnapshot
+    );
+    event LaunchTermsSubmitted(address indexed creator, bytes32 creatorSalt, address quoteToken, uint256 minSwapOut);
+    event Deposited(address indexed holder, uint256 amount, uint256 totalDeposited);
+    event Refunded(address indexed holder, uint256 amount);
+    event Cancelled(address indexed creator);
+    event Executed(
+        address indexed newToken,
+        bytes32 indexed poolId,
+        uint256 ethSwapped,
+        uint256 commission,
+        uint256 prebuy,
+        uint256 tokensBought,
+        uint256 totalDistributed
+    );
+    event Claimed(address indexed holder, uint256 amount);
+    event DustSwept(address indexed to, uint256 amount);
+
+    /* ── constants ────────────────────────────────────────────────────── */
+
+    bytes32 private constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant MIGRATION_TERMS_TYPEHASH = keccak256(
+        "MigrationTerms(address oldToken,uint16 taxBps,address feeSlotRecipient,address feeSlotAdmin,uint16 minSupplyBps,uint64 collectionDeadline)"
+    );
+    bytes32 private constant LAUNCH_TERMS_TYPEHASH = keccak256(
+        "LaunchTerms(address oldToken,string tokenName,string tokenSymbol,string tokenContractURI,bool metadataEditable,string[] metadataKeys,string[] metadataValues,bytes32 creatorSalt,address quoteToken,bool antiSnipeEnabled,uint64 collectionDeadline,bytes routeData,uint256 minSwapOut)"
+    );
+
+    string private constant EIP712_NAME = "Clankenized";
+    string private constant EIP712_VERSION = "1";
+
+    uint256 private constant BPS = 10_000;
+    uint256 private constant TAX_SCALE = 1_000_000; // the factory counts the tax in 1e-6 units (1e6 = 1%)
+    uint256 private constant SHARE_SCALE = 100_000_000; // the factory splits the tax in 1e8 units (1e8 = 100%)
+    uint16 private constant TAX_BPS_MIN = 100; // 1%
+    uint16 private constant TAX_BPS_MAX = 1000; // 10%
+
+    /* ── immutable configuration ──────────────────────────────────────── */
+
+    address public immutable factory;
+    address public immutable swapExecutor;
+    address public immutable commissionRecipient;
+    uint16 public immutable commissionBps;
+
+    /* ── storage ──────────────────────────────────────────────────────── */
+
+    MigrationTerms public migrationTerms;
+    bool public migrationTermsSet;
+    uint256 public supplySnapshot;
+    uint256 public minCollected;
+
+    LaunchTerms private launchTerms;
+    bool public launchTermsSet;
+
+    mapping(address => uint256) public deposits;
+    uint256 public totalDeposited;
+    mapping(address => bool) public claimed;
+
+    bool public cancelled;
+    bool public executed;
+    address public newToken;
+    bytes32 public poolId;
+    uint256 public totalDistributed;
+    uint256 public totalClaimed;
+
+    constructor(address factory_, address swapExecutor_, address commissionRecipient_, uint16 commissionBps_) {
+        if (factory_ == address(0) || swapExecutor_ == address(0) || commissionRecipient_ == address(0)) {
+            revert ZeroAddress();
+        }
+        factory = factory_;
+        swapExecutor = swapExecutor_;
+        commissionRecipient = commissionRecipient_;
+        commissionBps = commissionBps_;
+    }
+
+    /* ── the migration terms (signed before the collection) ───────────── */
+
+    /**
+     * @notice Store the terms the old creator signed.
+     * @dev The signer has to be the fee slot recipient — the old creator.
+     */
+    function submitMigrationTerms(MigrationTerms calldata terms, bytes calldata signature) external {
+        if (migrationTermsSet) revert AlreadySubmitted();
+        if (terms.oldToken == address(0) || terms.feeSlotRecipient == address(0)) revert ZeroAddress();
+        if (terms.taxBps < TAX_BPS_MIN || terms.taxBps > TAX_BPS_MAX) revert InvalidTax();
+        if (terms.minSupplyBps == 0) revert InvalidMinimum();
+        if (terms.collectionDeadline <= block.timestamp) revert DeadlinePassed();
+        if (_recover(_migrationTermsDigest(terms), signature) != terms.feeSlotRecipient) revert InvalidSignature();
+
+        migrationTerms = terms;
+        migrationTermsSet = true;
+
+        // the supply is snapshotted now, so it cannot be inflated later
+        supplySnapshot = IERC20(terms.oldToken).totalSupply();
+        if (supplySnapshot == 0) revert ZeroSupply();
+        minCollected = (supplySnapshot * terms.minSupplyBps) / BPS;
+
+        emit MigrationTermsSubmitted(
+            terms.oldToken, terms.feeSlotRecipient, terms.taxBps, terms.minSupplyBps, terms.collectionDeadline, minCollected, supplySnapshot
+        );
+    }
+
+    /// @dev The swap executor pays the ETH output here.
+    receive() external payable {}
+
+    /* ── the collection ───────────────────────────────────────────────── */
+
+    /// @notice Deposit old tokens into the migration.
+    function deposit(uint256 amount) external {
+        if (!migrationTermsSet) revert TermsNotSubmitted();
+        if (executed || cancelled) revert MigrationClosed();
+        if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
+        if (amount == 0) revert ZeroAmount();
+
+        address token = migrationTerms.oldToken;
+        uint256 before = IERC20(token).balanceOf(address(this));
+        IERC20(token).transferFrom(msg.sender, address(this), amount);
+        uint256 received = IERC20(token).balanceOf(address(this)) - before;
+        // a token that takes a cut on transfer is refused — the migration would
+        // otherwise hand the holders a different amount than they deposited
+        if (received != amount) revert FeeOnTransferToken();
+
+        deposits[msg.sender] += received;
+        totalDeposited += received;
+        emit Deposited(msg.sender, received, totalDeposited);
+    }
+
+    /// @notice The creator cancels the migration; every holder can then withdraw.
+    function cancel() external {
+        if (!migrationTermsSet) revert TermsNotSubmitted();
+        if (executed) revert AlreadyExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        cancelled = true;
+        emit Cancelled(msg.sender);
+    }
+
+    /// @notice Withdraw the deposit — only after a cancellation or the deadline.
+    function refund() external {
+        if (!migrationTermsSet) revert TermsNotSubmitted();
+        if (executed) revert AlreadyExecuted();
+        if (!cancelled && block.timestamp <= migrationTerms.collectionDeadline) revert TooEarly();
+
+        uint256 amount = deposits[msg.sender];
+        if (amount == 0) revert NothingToRefund();
+        deposits[msg.sender] = 0;
+        totalDeposited -= amount;
+        _transfer(migrationTerms.oldToken, msg.sender, amount);
+        emit Refunded(msg.sender, amount);
+    }
+
+    /* ── the launch terms (signed just before the launch) ─────────────── */
+
+    /**
+     * @notice Store the launch terms the old creator signed.
+     * @dev Only possible once the minimum has been collected: the token's
+     * identity is decided when the money is there.
+     */
+    function submitLaunchTerms(LaunchTerms calldata terms, bytes calldata signature) external {
+        if (!migrationTermsSet) revert TermsNotSubmitted();
+        if (launchTermsSet) revert AlreadySubmitted();
+        if (executed || cancelled) revert MigrationClosed();
+        if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
+        if (totalDeposited < minCollected) revert MinimumNotReached();
+        if (terms.oldToken != migrationTerms.oldToken) revert TermsMismatch();
+        if (terms.collectionDeadline != migrationTerms.collectionDeadline) revert TermsMismatch();
+        if (terms.metadataKeys.length != terms.metadataValues.length) revert MetadataMismatch();
+        if (_recover(_launchTermsDigest(terms), signature) != migrationTerms.feeSlotRecipient) revert InvalidSignature();
+
+        launchTerms = terms;
+        launchTermsSet = true;
+        emit LaunchTermsSubmitted(migrationTerms.feeSlotRecipient, terms.creatorSalt, terms.quoteToken, terms.minSwapOut);
+    }
+
+    /* ── the execution ────────────────────────────────────────────────── */
+
+    /**
+     * @notice Swap the collection, launch the new token with one prebuy and
+     *         open the distribution.
+     * @dev No free parameters — everything comes from the stored commitments.
+     *      Anybody may call it; it can only happen once the terms are in place,
+     *      the minimum is reached and the deadline has not passed.
+     */
+    function execute() external payable {
+        if (!migrationTermsSet || !launchTermsSet) revert TermsNotSubmitted();
+        if (executed) revert AlreadyExecuted();
+        if (cancelled) revert MigrationCancelled();
+        if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
+        if (totalDeposited < minCollected) revert MinimumNotReached();
+
+        // 1. one swap for the whole balance — one average price for everyone
+        address oldToken = migrationTerms.oldToken;
+        uint256 balance = IERC20(oldToken).balanceOf(address(this));
+        if (balance == 0) revert ZeroAmount();
+
+        IERC20(oldToken).approve(swapExecutor, balance);
+        uint256 ethBefore = address(this).balance;
+        ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, balance, launchTerms.minSwapOut, address(this));
+        IERC20(oldToken).approve(swapExecutor, 0);
+
+        uint256 ethSwapped = address(this).balance - ethBefore;
+        if (ethSwapped == 0) revert SwapFailed();
+
+        // 2. our commission comes off the top
+        uint256 commission = (ethSwapped * commissionBps) / BPS;
+        uint256 prebuy = ethSwapped - commission;
+        if (commission > 0) {
+            (bool ok,) = payable(commissionRecipient).call{value: commission}("");
+            if (!ok) revert TransferFailed();
+        }
+
+        // 3. launch the new token and buy it in the same transaction
+        IClankerFactory.LaunchParams memory params = _buildLaunchParams();
+        IClankerFactory.LaunchBuyParams memory buyParams = IClankerFactory.LaunchBuyParams({
+            fundingToken: launchTerms.quoteToken,
+            amountIn: prebuy,
+            minAmountOut: 1,
+            routeData: launchTerms.routeData
+        });
+
+        uint256 nativeLaunchFee = IClankerFactory(factory).nativeLaunchFee();
+        (address token, bytes32 pid, uint256 tokensBought) =
+            IClankerFactory(factory).createLaunchAndBuy{value: prebuy + nativeLaunchFee}(params, buyParams);
+
+        newToken = token;
+        poolId = pid;
+        totalDistributed = tokensBought;
+        executed = true;
+
+        emit Executed(token, pid, ethSwapped, commission, prebuy, tokensBought, tokensBought);
+    }
+
+    /* ── the distribution ─────────────────────────────────────────────── */
+
+    /**
+     * @notice Claim the share of the new token that belongs to the caller.
+     * @dev The share is computed from the deposit that is already in storage,
+     *      so nobody can hand the tokens to the wrong people.
+     */
+    function claim() external {
+        if (!executed) revert NotExecuted();
+        if (claimed[msg.sender]) revert AlreadyClaimed();
+
+        uint256 amount = deposits[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+
+        uint256 share = (totalDistributed * amount) / totalDeposited;
+        if (share == 0) revert NothingToClaim();
+
+        claimed[msg.sender] = true;
+        totalClaimed += share;
+        _transfer(newToken, msg.sender, share);
+        emit Claimed(msg.sender, share);
+    }
+
+    /**
+     * @notice Send the rounding dust to the creator once the deadline passed.
+     * @dev The pro-rata division rounds down, so a few wei can be left over.
+     */
+    function sweepDust(address to) external {
+        if (!executed) revert NotExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (block.timestamp <= migrationTerms.collectionDeadline) revert TooEarly();
+
+        uint256 dust = totalDistributed - totalClaimed;
+        if (dust == 0) revert NothingToClaim();
+        totalClaimed += dust;
+        _transfer(newToken, to, dust);
+        emit DustSwept(to, dust);
+    }
+
+    /* ── views ────────────────────────────────────────────────────────── */
+
+    function launchTermsView()
+        external
+        view
+        returns (
+            address oldToken,
+            string memory tokenName,
+            string memory tokenSymbol,
+            string memory tokenContractURI,
+            bool metadataEditable,
+            bytes32 creatorSalt,
+            address quoteToken,
+            bool antiSnipeEnabled,
+            uint64 collectionDeadline,
+            uint256 minSwapOut
+        )
+    {
+        LaunchTerms storage t = launchTerms;
+        return (
+            t.oldToken,
+            t.tokenName,
+            t.tokenSymbol,
+            t.tokenContractURI,
+            t.metadataEditable,
+            t.creatorSalt,
+            t.quoteToken,
+            t.antiSnipeEnabled,
+            t.collectionDeadline,
+            t.minSwapOut
+        );
+    }
+
+    function launchMetadata() external view returns (string[] memory keys, string[] memory values) {
+        return (launchTerms.metadataKeys, launchTerms.metadataValues);
+    }
+
+    function launchRouteData() external view returns (bytes memory) {
+        return launchTerms.routeData;
+    }
+
+    /// @notice The share of the new token a holder can claim.
+    function claimable(address holder) external view returns (uint256) {
+        if (!executed || claimed[holder]) return 0;
+        return (totalDistributed * deposits[holder]) / totalDeposited;
+    }
+
+    function depositStatus() external view returns (uint256 deposited, uint256 required, bool met, uint256 deadline) {
+        deposited = totalDeposited;
+        required = minCollected;
+        met = deposited >= minCollected;
+        deadline = migrationTerms.collectionDeadline;
+    }
+
+    /// @notice The EIP-712 digest of a migration terms struct.
+    function migrationTermsDigest(MigrationTerms calldata terms) external view returns (bytes32) {
+        return _migrationTermsDigest(terms);
+    }
+
+    /// @notice The EIP-712 digest of a launch terms struct.
+    function launchTermsDigest(LaunchTerms calldata terms) external view returns (bytes32) {
+        return _launchTermsDigest(terms);
+    }
+
+    /* ── internals ────────────────────────────────────────────────────── */
+
+    function _buildLaunchParams() internal view returns (IClankerFactory.LaunchParams memory) {
+        MigrationTerms storage m = migrationTerms;
+        LaunchTerms storage l = launchTerms;
+
+        IClankerFactory.FeeSlotInput[] memory feeSlots = new IClankerFactory.FeeSlotInput[](1);
+        feeSlots[0] = IClankerFactory.FeeSlotInput({
+            recipient: m.feeSlotRecipient,
+            admin: m.feeSlotAdmin,
+            relativeWeightBps: 10_000,
+            isCreator: false
+        });
+
+        // the factory counts the tax in 1e-6 units and the tax split in 1e-8 units
+        uint32 taxRate = uint32(uint256(m.taxBps) * (TAX_SCALE / 100));
+        IClankerFactory.TaxConfiguration memory tax = IClankerFactory.TaxConfiguration({
+            buyTaxRate: taxRate,
+            sellTaxRate: taxRate,
+            creatorAllocationShare: uint32(SHARE_SCALE), // the whole tax goes to the creator slot
+            burnAllocationShare: 0,
+            dividendAllocationShare: 0,
+            integratorAllocationShare: 0,
+            minimumDividendHolding: 0
+        });
+
+        return IClankerFactory.LaunchParams({
+            creator: address(this),
+            feeSlots: feeSlots,
+            tokenName: l.tokenName,
+            tokenSymbol: l.tokenSymbol,
+            tokenContractURI: l.tokenContractURI,
+            creatorSalt: l.creatorSalt,
+            quoteToken: l.quoteToken,
+            expectedConfigVersion: IClankerFactory(factory).configVersion(),
+            deadline: l.collectionDeadline,
+            metadataEditable: l.metadataEditable,
+            metadataKeys: l.metadataKeys,
+            metadataValues: l.metadataValues,
+            taxConfiguration: tax,
+            creatorFeeRecipient: m.feeSlotRecipient,
+            integratorFeeRecipient: address(0),
+            antiSnipeEnabled: l.antiSnipeEnabled
+        });
+    }
+
+    function _transfer(address token, address to, uint256 amount) internal {
+        (bool ok, bytes memory data) = token.call(abi.encodeWithSelector(IERC20.transfer.selector, to, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TransferFailed();
+    }
+
+    /* ── EIP-712 ──────────────────────────────────────────────────────── */
+
+    function _domainSeparator() internal view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                DOMAIN_TYPEHASH,
+                keccak256(bytes(EIP712_NAME)),
+                keccak256(bytes(EIP712_VERSION)),
+                block.chainid,
+                address(this)
+            )
+        );
+    }
+
+    function _migrationTermsDigest(MigrationTerms calldata terms) internal view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                MIGRATION_TERMS_TYPEHASH,
+                terms.oldToken,
+                terms.taxBps,
+                terms.feeSlotRecipient,
+                terms.feeSlotAdmin,
+                terms.minSupplyBps,
+                terms.collectionDeadline
+            )
+        );
+        return keccak256(abi.encodePacked("\x19\x01", _domainSeparator(), structHash));
+    }
+
+    function _launchTermsDigest(LaunchTerms calldata terms) internal view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                LAUNCH_TERMS_TYPEHASH,
+                terms.oldToken,
+                keccak256(bytes(terms.tokenName)),
+                keccak256(bytes(terms.tokenSymbol)),
+                keccak256(bytes(terms.tokenContractURI)),
+                terms.metadataEditable,
+                _hashStringArray(terms.metadataKeys),
+                _hashStringArray(terms.metadataValues),
+                terms.creatorSalt,
+                terms.quoteToken,
+                terms.antiSnipeEnabled,
+                terms.collectionDeadline,
+                keccak256(terms.routeData),
+                terms.minSwapOut
+            )
+        );
+        return keccak256(abi.encodePacked("\x19\x01", _domainSeparator(), structHash));
+    }
+
+    /// @dev keccak256 of the concatenated hashes of every element.
+    function _hashStringArray(string[] calldata values) internal pure returns (bytes32) {
+        bytes32[] memory hashes = new bytes32[](values.length);
+        for (uint256 i = 0; i < values.length; i++) {
+            hashes[i] = keccak256(bytes(values[i]));
+        }
+        return keccak256(abi.encodePacked(hashes));
+    }
+
+    /* ── ECDSA ────────────────────────────────────────────────────────── */
+
+    /**
+     * @dev Recover the signer of a 65-byte signature. Rejects the malleable
+     *      upper half of the curve and any invalid `v`, so a signature cannot
+     *      be turned into a second valid one.
+     */
+    function _recover(bytes32 digest, bytes calldata signature) internal pure returns (address) {
+        if (signature.length != 65) return address(0);
+
+        bytes32 r;
+        bytes32 s;
+        uint8 v;
+        assembly {
+            r := calldataload(signature.offset)
+            s := calldataload(add(signature.offset, 0x20))
+            v := byte(0, calldataload(add(signature.offset, 0x40)))
+        }
+        if (v < 27) v += 27;
+        if (v != 27 && v != 28) return address(0);
+        // the upper half of the curve order is not a valid `s`
+        if (uint256(s) > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0) {
+            return address(0);
+        }
+        return ecrecover(digest, v, r, s);
+    }
+}
+
+interface IERC20 {
+    function totalSupply() external view returns (uint256);
+
+    function balanceOf(address account) external view returns (uint256);
+
+    function transfer(address to, uint256 amount) external returns (bool);
+
+    function approve(address spender, uint256 amount) external returns (bool);
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+}

@@ -3,6 +3,20 @@
 Everything here was verified against Base mainnet (chain 8453) on 2026-11-21 with direct
 `eth_call`, `getLogs`, bytecode inspection and `eth_call` simulations of `createLaunchAndBuy`.
 
+## The vault
+
+`packages/contracts/src/MigrationVault.sol` holds the old tokens, is the creator of the new
+token and pays out the distribution.
+
+- the old tokens are deposited with `deposit()` — a token that takes a cut on transfer is
+  refused, the deposit has to arrive whole;
+- the swap is delegated to a `swapExecutor` contract, so the vault never talks to a DEX and the
+  route (aggregator or a direct Uniswap v4 / Aerodrome router) stays a deployment decision;
+- `execute()` swaps the whole balance in one swap, takes our 1% and calls `createLaunchAndBuy`
+  with the prebuy — the same call the dry-run tool simulates;
+- the bought tokens stay in the vault and every holder pulls their share:
+  `share = totalDistributed * deposit / totalDeposited`.
+
 ## The two commitments
 
 The vault stores two EIP-712 commitments and `execute()` takes no free parameters:

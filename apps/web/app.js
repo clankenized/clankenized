@@ -341,6 +341,8 @@ function launchMessage() {
     quoteToken: NATIVE_TOKEN,
     antiSnipeEnabled: false,
     collectionDeadline: utcToUnix($('#collectionDeadline').value),
+    routeData: state.launch.prepared?.routeData || '0x',
+    minSwapOut: state.launch.prepared?.minSwapOut || '0',
   };
 }
 

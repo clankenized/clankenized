@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {MigrationVault} from "../src/MigrationVault.sol";
+import {MockERC20, MockNewToken} from "./mocks/MockTokens.sol";
+import {MockClankerFactory, MockSwapExecutor} from "./mocks/MockClanker.sol";
+import {IClankerFactory} from "../src/interfaces/IClankerFactory.sol";
+
+contract MigrationVaultTest is Test {
+    MockERC20 internal oldToken;
+    MockClankerFactory internal factory;
+    MockSwapExecutor internal executor;
+    MigrationVault internal vault;
+
+    uint256 internal creatorPk = 0xA11CE;
+    address internal creator;
+    address internal admin = makeAddr("admin");
+    address internal commission = makeAddr("commission");
+    address internal holder = makeAddr("holder");
+    uint256 internal constant TOTAL_SUPPLY = 2_000_000e18; // minted to the holder and to this contract
+    uint256 internal constant MIN_COLLECTED = (TOTAL_SUPPLY * MIN_SUPPLY_BPS) / 10_000;
+    uint16 internal constant TAX_BPS = 150; // 1.5%
+    uint16 internal constant MIN_SUPPLY_BPS = 1000; // 10% of the supply
+
+    function setUp() public {
+        // the creator signs with creatorPk, so its address has to match
+        creator = vm.addr(creatorPk);
+
+        oldToken = new MockERC20();
+        factory = new MockClankerFactory();
+        executor = new MockSwapExecutor();
+        vault = new MigrationVault(address(factory), address(executor), commission, 100); // 1% commission
+
+        oldToken.mint(address(this), TOTAL_SUPPLY / 2);
+        oldToken.mint(holder, TOTAL_SUPPLY / 2);
+        vm.deal(address(executor), 100 ether);
+        executor.setEthPerToken(1e11); // 1 old token -> 1e11 wei
+    }
+
+    /* ── helpers ──────────────────────────────────────────────────────── */
+
+    function _migrationTerms(uint64 deadline) internal view returns (MigrationVault.MigrationTerms memory) {
+        return MigrationVault.MigrationTerms({
+            oldToken: address(oldToken),
+            taxBps: TAX_BPS,
+            feeSlotRecipient: creator,
+            feeSlotAdmin: admin,
+            minSupplyBps: MIN_SUPPLY_BPS,
+            collectionDeadline: deadline
+        });
+    }
+
+    function _launchTerms(uint64 deadline) internal view returns (MigrationVault.LaunchTerms memory) {
+        string[] memory keys = new string[](1);
+        string[] memory values = new string[](1);
+        keys[0] = "description";
+        values[0] = "migrated token";
+        return MigrationVault.LaunchTerms({
+            oldToken: address(oldToken),
+            tokenName: "Migrated",
+            tokenSymbol: "MIG",
+            tokenContractURI: "ipfs://Qm-test",
+            metadataEditable: true,
+            metadataKeys: keys,
+            metadataValues: values,
+            creatorSalt: keccak256("salt"),
+            quoteToken: address(0),
+            antiSnipeEnabled: false,
+            collectionDeadline: deadline,
+            routeData: hex"1234",
+            minSwapOut: 0
+        });
+    }
+
+    /// @dev forge-std returns (v, r, s); the contract wants the 65-byte form.
+    function _sign(uint256 pk, bytes32 digest) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _submitMigrationTerms(uint64 deadline) internal {
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        vault.submitMigrationTerms(terms, _sign(creatorPk, vault.migrationTermsDigest(terms)));
+    }
+
+    function _submitLaunchTerms(uint64 deadline) internal {
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        vault.submitLaunchTerms(terms, _sign(creatorPk, vault.launchTermsDigest(terms)));
+    }
+
+    function _deposit(address who, uint256 amount) internal {
+        vm.startPrank(who);
+        oldToken.approve(address(vault), amount);
+        vault.deposit(amount);
+        vm.stopPrank();
+    }
+
+    /* ── the migration terms ──────────────────────────────────────────── */
+
+    function test_SubmitMigrationTerms_SnapshotsTheSupply() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        assertTrue(vault.migrationTermsSet());
+        assertEq(vault.supplySnapshot(), TOTAL_SUPPLY);
+        assertEq(vault.minCollected(), MIN_COLLECTED);
+        (address oldToken_, uint16 taxBps, address feeSlotRecipient, address feeSlotAdmin, uint16 minSupplyBps, uint64 dl) =
+            vault.migrationTerms();
+        assertEq(oldToken_, address(oldToken));
+        assertEq(taxBps, TAX_BPS);
+        assertEq(feeSlotRecipient, creator);
+        assertEq(feeSlotAdmin, admin);
+        assertEq(minSupplyBps, MIN_SUPPLY_BPS);
+        assertEq(dl, deadline);
+    }
+
+    function test_RevertWhen_MigrationTermsAreSignedBySomebodyElse() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        bytes memory sig = _sign(0xB0B, vault.migrationTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.InvalidSignature.selector);
+        vault.submitMigrationTerms(terms, sig);
+    }
+
+    function test_RevertWhen_MigrationTermsAreSubmittedTwice() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        bytes memory sig = _sign(creatorPk, vault.migrationTermsDigest(terms));
+        vm.expectRevert(MigrationVault.AlreadySubmitted.selector);
+        vault.submitMigrationTerms(terms, sig);
+    }
+
+    function test_RevertWhen_TheOldTokenHasNoSupply() public {
+        address empty = address(new MockERC20());
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        terms.oldToken = empty;
+        bytes memory sig = _sign(creatorPk, vault.migrationTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.ZeroSupply.selector);
+        vault.submitMigrationTerms(terms, sig);
+    }
+
+    function test_RevertWhen_TheTaxIsOutOfBounds() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        terms.taxBps = 50; // 0.5% — below the 1% floor
+        bytes memory sig = _sign(creatorPk, vault.migrationTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.InvalidTax.selector);
+        vault.submitMigrationTerms(terms, sig);
+    }
+
+    /* ── the collection ───────────────────────────────────────────────── */
+
+    function test_Deposit() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        _deposit(holder, MIN_COLLECTED);
+
+        assertEq(vault.deposits(holder), MIN_COLLECTED);
+        assertEq(vault.totalDeposited(), MIN_COLLECTED);
+        assertEq(oldToken.balanceOf(address(vault)), MIN_COLLECTED);
+    }
+
+    function test_RevertWhen_TheTokenTakesAFeeOnTransfer() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        oldToken.setTransferFeeBps(100); // 1%
+
+        vm.startPrank(holder);
+        oldToken.approve(address(vault), 100_000e18);
+        vm.expectRevert(MigrationVault.FeeOnTransferToken.selector);
+        vault.deposit(100_000e18);
+        vm.stopPrank();
+    }
+
+    function test_RevertWhen_RefundingBeforeTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        vm.prank(holder);
+        vm.expectRevert(MigrationVault.TooEarly.selector);
+        vault.refund();
+    }
+
+    function test_RefundAfterTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        vm.warp(deadline + 1);
+
+        vm.prank(holder);
+        vault.refund();
+
+        assertEq(vault.deposits(holder), 0);
+        assertEq(vault.totalDeposited(), 0);
+        assertEq(oldToken.balanceOf(holder), TOTAL_SUPPLY / 2);
+    }
+
+    function test_CancelThenRefund() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        vm.prank(creator);
+        vault.cancel();
+
+        vm.prank(holder);
+        vault.refund();
+        assertEq(oldToken.balanceOf(holder), TOTAL_SUPPLY / 2);
+    }
+
+    function test_RevertWhen_SomebodyElseCancels() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        vm.prank(holder);
+        vm.expectRevert(MigrationVault.NotCreator.selector);
+        vault.cancel();
+    }
+
+    /* ── the launch terms ─────────────────────────────────────────────── */
+
+    function test_RevertWhen_TheLaunchTermsComeBeforeTheMinimum() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, 1e18); // far below 10%
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.MinimumNotReached.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    function test_RevertWhen_TheLaunchTermsChangeTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline + 1 hours);
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.TermsMismatch.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    function test_RevertWhen_TheLaunchTermsAreSignedBySomebodyElse() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        bytes memory sig = _sign(0xB0B, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.InvalidSignature.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /* ── the execution ────────────────────────────────────────────────── */
+
+    function test_Execute_SwapsLaunchesAndDistributes() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        assertTrue(vault.executed());
+        assertEq(vault.newToken(), address(factory.newToken()));
+        assertEq(vault.totalDeposited(), MIN_COLLECTED);
+
+        // MIN_COLLECTED old tokens at 1e14 wei each -> 0.02 ETH
+        uint256 expectedSwap = 0.02 ether;
+        uint256 expectedCommission = (expectedSwap * 100) / 10_000;
+        uint256 expectedPrebuy = expectedSwap - expectedCommission;
+
+        assertEq(commission.balance, expectedCommission);
+
+        // the prebuy bought tokens at 1,000,000 tokens per ETH
+        uint256 expectedTokens = (expectedPrebuy * 1_000_000e18) / 1e18;
+        assertEq(vault.totalDistributed(), expectedTokens);
+        assertEq(factory.newToken().balanceOf(address(vault)), expectedTokens);
+    }
+
+    function test_Execute_UsesOnlyTheCommittedParameters() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        (
+            address launchCreator,
+            string memory tokenName,
+            string memory tokenSymbol,
+            string memory tokenContractURI,
+            bytes32 creatorSalt,
+            address quoteToken,
+            uint64 expectedConfigVersion,
+            uint64 launchDeadline,
+            bool metadataEditable,
+            IClankerFactory.TaxConfiguration memory tax,
+            address creatorFeeRecipient,
+            address integratorFeeRecipient,
+            bool antiSnipeEnabled
+        ) = factory.lastLaunchParams();
+
+        // the vault is the creator of the new token
+        assertEq(factory.lastCaller(), address(vault));
+        assertEq(launchCreator, address(vault));
+
+        // the fee slot is the old creator, as a reward slot
+        IClankerFactory.FeeSlotInput[] memory slots = factory.lastFeeSlots();
+        assertEq(slots.length, 1);
+        assertEq(slots[0].recipient, creator);
+        assertEq(slots[0].admin, admin);
+        assertEq(slots[0].relativeWeightBps, 10_000);
+        assertFalse(slots[0].isCreator);
+        assertEq(creatorFeeRecipient, creator);
+        assertEq(integratorFeeRecipient, address(0));
+
+        // the tax comes from the migration terms: 1.5% in the factory's 1e-6 scale
+        assertEq(tax.buyTaxRate, 1_500_000);
+        assertEq(tax.sellTaxRate, 1_500_000);
+        assertEq(tax.creatorAllocationShare, 100_000_000);
+        assertEq(tax.integratorAllocationShare, 0);
+        assertEq(tax.burnAllocationShare, 0);
+        assertEq(tax.dividendAllocationShare, 0);
+
+        // the identity comes from the launch terms
+        assertEq(tokenName, "Migrated");
+        assertEq(tokenSymbol, "MIG");
+        assertEq(tokenContractURI, "ipfs://Qm-test");
+        assertEq(creatorSalt, keccak256("salt"));
+        assertFalse(antiSnipeEnabled);
+        assertTrue(metadataEditable);
+        assertEq(quoteToken, address(0));
+        assertEq(launchDeadline, deadline);
+        assertEq(expectedConfigVersion, factory.configVersion());
+        assertEq(factory.lastMetadataKeys().length, 1);
+        assertEq(factory.lastMetadataKeys()[0], "description");
+        assertEq(factory.lastMetadataValues()[0], "migrated token");
+
+        // the buy is funded with the prebuy and uses the committed route
+        assertEq(factory.lastAmountIn(), 0.02 ether - (0.02 ether * 100) / 10_000);
+        assertEq(factory.lastRouteData(), hex"1234");
+        assertEq(factory.lastFundingToken(), address(0));
+    }
+
+    function test_Execute_RevertsWhenTheMinimumIsNotReached() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, 1e18);
+
+        // the launch terms cannot be submitted below the minimum, so this
+        // migration can never be executed
+        assertFalse(vault.launchTermsSet());
+        vm.expectRevert(MigrationVault.TermsNotSubmitted.selector);
+        vault.execute();
+    }
+
+    function test_Execute_CannotRunTwice() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        vm.expectRevert(MigrationVault.AlreadyExecuted.selector);
+        vault.execute();
+    }
+
+    function test_Execute_RevertsAfterTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vm.warp(deadline + 1);
+
+        vm.expectRevert(MigrationVault.DeadlinePassed.selector);
+        vault.execute();
+    }
+
+    /* ── the distribution ─────────────────────────────────────────────── */
+
+    function test_Claim_IsProRata() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+
+        address holder2 = makeAddr("holder2");
+        oldToken.mint(holder2, TOTAL_SUPPLY);
+        _deposit(holder, MIN_COLLECTED);
+        _deposit(holder2, MIN_COLLECTED * 3); // 3x more
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        uint256 total = vault.totalDistributed();
+        vm.prank(holder);
+        vault.claim();
+        vm.prank(holder2);
+        vault.claim();
+
+        assertEq(factory.newToken().balanceOf(holder), (total * MIN_COLLECTED) / (MIN_COLLECTED * 4));
+        assertEq(factory.newToken().balanceOf(holder2), (total * MIN_COLLECTED * 3) / (MIN_COLLECTED * 4));
+        assertEq(vault.totalClaimed(), total);
+    }
+
+    function test_RevertWhen_ClaimingTwice() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        vm.prank(holder);
+        vault.claim();
+
+        vm.prank(holder);
+        vm.expectRevert(MigrationVault.AlreadyClaimed.selector);
+        vault.claim();
+    }
+
+    function test_RevertWhen_ClaimingBeforeTheExecution() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        vm.prank(holder);
+        vm.expectRevert(MigrationVault.NotExecuted.selector);
+        vault.claim();
+    }
+
+    function test_DustIsSweptToTheCreator() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vault.execute();
+
+        uint256 dust = vault.totalDistributed() - vault.totalClaimed();
+
+        vm.warp(deadline + 1);
+        vm.prank(creator);
+        vault.sweepDust(creator);
+
+        assertEq(factory.newToken().balanceOf(creator), dust);
+        assertEq(vault.totalClaimed(), vault.totalDistributed());
+    }
+}

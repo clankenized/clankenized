@@ -15,7 +15,12 @@
  * whoever triggers the execution cannot change anything.
  */
 
-/** Placeholder until the MigrationVault is deployed. */
+/**
+ * The MigrationVault — the verifying contract of both signatures.
+ * Still a placeholder: the vault is written and tested
+ * (packages/contracts/src/MigrationVault.sol) but not deployed yet. Until the real address is
+ * in here the signatures are not valid for anything.
+ */
 export const VAULT_ADDRESS = '0x1111111111111111111111111111111111111111';
 export const BASE_CHAIN_ID = 8453;
 export const NATIVE_TOKEN = '0x0000000000000000000000000000000000000000';
@@ -41,6 +46,8 @@ export const TERM_TYPES = {
     { name: 'quoteToken', type: 'address' },
     { name: 'antiSnipeEnabled', type: 'bool' },
     { name: 'collectionDeadline', type: 'uint64' },
+    { name: 'routeData', type: 'bytes' },
+    { name: 'minSwapOut', type: 'uint256' },
   ],
 };
 

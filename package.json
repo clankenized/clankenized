@@ -8,7 +8,10 @@
     "web": "python3 -m http.server 8899 --directory apps/web",
     "dev": "node tools/dev-server.mjs",
     "dryrun": "node tools/dryrun-launch.mjs 0.01,0.1,0.5,1",
-    "tools:install": "npm --prefix tools install"
+    "tools:install": "npm --prefix tools install",
+    "test:contracts": "cd packages/contracts && forge test",
+    "build:contracts": "cd packages/contracts && forge build",
+    "verify:signatures": "node packages/contracts/scripts/verify-frontend-signatures.mjs"
   },
   "engines": {
     "node": ">=20"

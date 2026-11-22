@@ -15,6 +15,8 @@ inspection and a real `eth_call` simulation of `createLaunchAndBuy`.
 | `abi/TaxDividend.json` | holder dividend contract |
 | `addresses.base.json` | all relevant Base addresses |
 | `tools/dryrun-launch.mjs` | eth_call simulation of a full launch + prebuy |
+| `src/MigrationVault.sol` | the vault that runs the migration (see the bottom of this file) |
+| `test/`, `scripts/` | the foundry tests and the frontend-signature check |
 
 ```bash
 npm install
@@ -115,3 +117,132 @@ commission on even a 0.01 ETH migration covers it several times over.
 v4 PositionManager is deployed on Base** (`0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e` has 0
 bytes of code), so pool liquidity cannot be added or removed after launch — the launch seeding
 is the only liquidity event, and it is locked forever.
+
+---
+
+# MigrationVault
+
+The contract that holds the old tokens, launches the new Clanker v5 token and
+hands the bought tokens back to the holders.
+
+```
+src/MigrationVault.sol                   the vault
+src/interfaces/IClankerFactory.sol        the slice of the Clanker v5 factory it uses
+src/interfaces/ISwapExecutor.sol          how the collected balance becomes ETH
+test/MigrationVault.t.sol                 22 tests
+test/mocks/                               the mock token, factory and swap executor
+scripts/verify-frontend-signatures.mjs    proves the frontend's signatures fit
+```
+
+Build and test:
+
+```bash
+cd packages/contracts
+forge build
+forge test
+```
+
+The frontend's EIP-712 signatures are checked against the real contract:
+
+```bash
+anvil --port 8545 &
+node packages/contracts/scripts/verify-frontend-signatures.mjs
+```
+
+That script imports the struct straight from `apps/web/terms.js`, so a change to
+the frontend's typed data breaks the check instead of silently producing
+signatures the vault rejects.
+
+## Constructor
+
+```
+constructor(address factory_, address swapExecutor_, address commissionRecipient_, uint16 commissionBps_)
+```
+
+| argument | meaning |
+|---|---|
+| `factory_` | the Clanker v5 factory on Base (`0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0`) |
+| `swapExecutor_` | the contract that swaps the old tokens for ETH |
+| `commissionRecipient_` | where our 1% of the prebuy goes |
+| `commissionBps_` | our cut in basis points (100 = 1%) |
+
+## The lifecycle
+
+| call | who | when |
+|---|---|---|
+| `submitMigrationTerms(terms, signature)` | anyone, with the creator's signature | before the collection |
+| `deposit(amount)` | the holders | until the deadline |
+| `cancel()` | the creator | any time before the execution |
+| `refund()` | the holders | after a cancellation or after the deadline |
+| `submitLaunchTerms(terms, signature)` | anyone, with the creator's signature | above the minimum |
+| `execute()` | anyone | above the minimum, before the deadline |
+| `claim()` | the holders | after the execution |
+| `sweepDust(to)` | the creator | the rounding dust, after the deadline |
+
+`execute()` takes no arguments. Everything it uses comes from the two stored
+commitments, so whoever triggers it cannot change the tax, the fee slot, the
+minimum, the deadline, the token's identity, the salt, the route, the slippage
+guard or the distribution.
+
+## What the contract checks
+
+- **the signature** — EIP-712, the signer has to be the fee slot recipient (the
+  old creator). The `s` value is checked against the upper curve bound, so a
+  signature cannot be turned into a second valid one;
+- **the tax** — 1%–10%, the range the factory accepts;
+- **the supply** — snapshotted when the terms are submitted, so it cannot be
+  inflated afterwards; a zero supply is rejected;
+- **the deadline** — deposits, launch terms and the execution all stop at it;
+- **the minimum** — the launch terms and the execution both need it;
+- **the token** — a token that takes a cut on transfer is refused, the deposit
+  has to arrive whole;
+- **the terms** — the launch terms have to name the same old token and the same
+  deadline as the migration terms, and the metadata keys and values have to be
+  the same length.
+
+## The distribution
+
+The vault holds the tokens the prebuy bought. Each holder pulls their own
+share:
+
+```
+share = totalDistributed * deposits[holder] / totalDeposited
+```
+
+No merkle tree and no keeper: the numbers come out of the storage the vault
+already has, so nobody can hand the tokens to the wrong people. The division
+rounds down, and the dust goes to the creator with `sweepDust()` after the
+deadline.
+
+The transfers are tax-free — Clanker's `TaxLaunchToken._transfer` is a plain
+balance move, the tax only applies to buys and sells.
+
+## The swap
+
+The vault never talks to a DEX:
+
+```solidity
+IERC20(oldToken).approve(swapExecutor, balance);
+uint256 ethBefore = address(this).balance;
+ISwapExecutor(swapExecutor).swap(oldToken, balance, launchTerms.minSwapOut, address(this));
+uint256 ethSwapped = address(this).balance - ethBefore;
+```
+
+The executor pulls the old tokens, sells them and sends the ETH back to the
+vault. The slippage guard is the committed `minSwapOut`, so the executor cannot
+sell below the price the creator signed for.
+
+An aggregator wrapper and a direct Uniswap v4 / Aerodrome router are both
+implementations of the same interface — the choice is made at deploy time.
+
+## Deploy
+
+The vault is not deployed yet. It needs:
+
+1. the Clanker v5 factory address on Base;
+2. a swap executor (an aggregator wrapper or a direct router wrapper);
+3. our commission recipient;
+4. the 1% commission in basis points.
+
+The runtime size is 13,134 bytes (the limit is 24,576), so it fits in a single
+transaction without a proxy.
