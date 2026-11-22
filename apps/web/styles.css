@@ -61,12 +61,24 @@ code.mono { background: var(--panel-2); border: 1px solid var(--line-soft); padd
 /* ── top bar ─────────────────────────────────────────── */
 .app { max-width: 1500px; margin: 0 auto; padding: 0 22px 70px; }
 .topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; padding: 18px 0 20px;
-  border-bottom: 1px solid var(--line-soft);
+  width: 100%;
+  border-bottom: 1px solid var(--line);
   position: sticky; top: 0; z-index: 20;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
+  background:
+    linear-gradient(180deg, #1b0f33 0%, #150b28 55%, #120920 100%);
+  box-shadow: 0 10px 30px -18px rgba(0,0,0,.9), 0 1px 0 rgba(168,85,247,.14);
+}
+.topbar::after {
+  content: ""; display: block; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(168,85,247,.55), rgba(99,102,241,.4), transparent);
+}
+.topbar-inner {
+  max-width: 1500px; margin: 0 auto; padding: 17px 22px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+html[data-theme="light"] .topbar {
+  background: linear-gradient(180deg, #f3ebff 0%, #ece2fd 60%, #e7dcfa 100%);
+  box-shadow: 0 10px 30px -20px rgba(76,29,149,.55), 0 1px 0 rgba(124,58,237,.18);
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand-mark { display: flex; align-items: center; }
@@ -338,7 +350,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
 
 @media (max-width: 700px) {
   .app { padding: 0 13px 54px; }
-  .topbar { padding: 12px 0 14px; gap: 10px; }
+  .topbar-inner { padding: 12px 13px 13px; gap: 10px; }
   .brand { gap: 8px; min-width: 0; }
   .brand-mark img { height: 26px; }
   .brand-name { font-size: 15px; }
@@ -395,6 +407,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
 
 @media (max-width: 400px) {
   .app { padding: 0 11px 48px; }
+  .topbar-inner { padding: 11px 11px 12px; }
   .btn { padding: 8px 10px; }
   .prebuy-readout { grid-template-columns: minmax(0,1fr); }
   .impact-side { grid-template-columns: minmax(0,1fr); }
