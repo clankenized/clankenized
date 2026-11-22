@@ -132,61 +132,10 @@
       <section class="panel" data-panel="2">
         <div class="panel-head">
           <h1>Terms</h1>
-          <p class="lede">Everything on this page is set by the old creator and locked by their signature: the new token's metadata, the tax rate, the fee slot, the minimum amount that has to be collected and the deadline. We take 1% of the prebuy as our commission and pay the launch gas ourselves. The token's own trading fee goes to the old creator and stays under their admin.</p>
+          <p class="lede">The old creator sets the economics and the collection rules, and locks them with their signature: the tax rate, the fee slot, the minimum share of the old supply that has to be collected, and the deadline. The name, symbol and image of the new token are decided later — right before the launch, when the money is there. We take 1% of the prebuy as our commission and pay the launch gas ourselves.</p>
         </div>
 
         <div class="grid-2">
-          <div class="card">
-            <div class="card-title">New token <span class="chip">set by creator</span></div>
-
-            <div class="upload" id="uploadZone" tabindex="0" role="button" aria-label="token image">
-              <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
-              <img class="upload-preview" id="imagePreview" alt="" hidden />
-              <div class="upload-empty" id="uploadEmpty">
-                <span class="upload-icon">↑</span>
-                <b>Drop the token image here</b>
-                <span>or click to choose a PNG, JPG, WEBP or GIF — max 2 MB</span>
-              </div>
-              <div class="upload-meta" id="uploadMeta" hidden>
-                <span class="mono" id="uploadName">—</span>
-                <span id="uploadStatus"></span>
-              </div>
-            </div>
-
-            <label class="field-label mt" for="metaName">Name</label>
-            <input class="input" id="metaName" placeholder="Token name" maxlength="32" />
-
-            <label class="field-label mt" for="metaSymbol">Symbol</label>
-            <input class="input mono" id="metaSymbol" placeholder="SYMBOL" maxlength="12" />
-
-            <label class="field-label mt" for="metaDescription">Description</label>
-            <textarea class="input" id="metaDescription" rows="2" placeholder="One line about the token"></textarea>
-
-            <details class="fold">
-              <summary>Socials (optional)</summary>
-              <label class="field-label mt" for="metaTwitter">X / Twitter</label>
-              <input class="input mono" id="metaTwitter" placeholder="https://x.com/…" />
-              <label class="field-label mt" for="metaTelegram">Telegram</label>
-              <input class="input mono" id="metaTelegram" placeholder="https://t.me/…" />
-              <label class="field-label mt" for="metaWebsite">Website</label>
-              <input class="input mono" id="metaWebsite" placeholder="https://…" />
-            </details>
-
-            <details class="fold">
-              <summary>Advanced</summary>
-              <label class="field-label mt" for="metaImageUri">Image URI</label>
-              <input class="input mono" id="metaImageUri" placeholder="ipfs://… — filled in by the upload" />
-              <label class="field-label mt" for="metaSalt">Creator salt</label>
-              <input class="input mono" id="metaSalt" placeholder="mined by the preflight" readonly />
-              <p class="hint">Mined off-chain so the token address ends in <code class="mono">cccc</code>. The preflight fills it in before the creator signs.</p>
-              <label class="field-label mt" for="metaURI">Metadata JSON URI (tokenContractURI)</label>
-              <input class="input mono" id="metaURI" placeholder="ipfs://… — generated and pinned for you" />
-            </details>
-
-            <label class="check mt"><input type="checkbox" id="metaEditable" /><span>Metadata stays editable after launch</span></label>
-            <p class="note" id="metaNote">The image is pinned to IPFS and the metadata JSON is generated for you — the same shape Clanker reads.</p>
-          </div>
-
           <div class="card">
             <div class="card-title">Tax rate <span class="chip">set by creator</span></div>
             <div class="tax-readout">
@@ -257,11 +206,11 @@
         </div>
 
         <div class="card" id="signCard">
-          <div class="card-title">Creator signature</div>
-          <p class="note">The old creator signs these terms with their own wallet. The signature is what the vault stores — after that anybody can trigger the migration, but the terms themselves can never be changed.</p>
+          <div class="card-title">Creator signature · migration terms</div>
+          <p class="note">The old creator signs the economics and the collection rules with their own wallet. The signature is what the vault stores — after that anybody can trigger the migration, but these terms can never be changed.</p>
           <div class="sign-status" id="signStatus"></div>
           <div class="card-foot">
-            <button class="btn btn-primary" id="btnSignTerms">Sign terms</button>
+            <button class="btn btn-primary" id="btnSignTerms">Sign migration terms</button>
             <button class="btn btn-ghost" id="btnCopyRequest" disabled>Copy signed request</button>
             <span class="hint" id="copyHint"></span>
           </div>
@@ -358,7 +307,77 @@
       <section class="panel" data-panel="5">
         <div class="panel-head">
           <h1>Execute</h1>
-          <p class="lede">One atomic transaction swaps the collected tokens, launches the new token and buys it in one go — then the vault distributes the new tokens pro-rata.</p>
+          <p class="lede">One atomic transaction swaps the collected tokens, launches the new token and buys it in one go — then the vault distributes the new tokens pro-rata. The old creator signs the launch terms first, so the token that goes live is exactly the one they signed.</p>
+        </div>
+
+
+        <div class="card" id="newTokenCard">
+          <div class="card-title">The new token <span class="chip">decided at launch</span></div>
+          <p class="note">Now that the money is collected, the old creator decides what the migrated token looks like. This is the same form as the Clanker launch screen — the image is pinned to IPFS and the metadata JSON is generated for you.</p>
+
+          <div class="upload" id="uploadZone" tabindex="0" role="button" aria-label="token image">
+              <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+              <img class="upload-preview" id="imagePreview" alt="" hidden />
+              <div class="upload-empty" id="uploadEmpty">
+                <span class="upload-icon">↑</span>
+                <b>Drop the token image here</b>
+                <span>or click to choose a PNG, JPG, WEBP or GIF — max 2 MB</span>
+              </div>
+              <div class="upload-meta" id="uploadMeta" hidden>
+                <span class="mono" id="uploadName">—</span>
+                <span id="uploadStatus"></span>
+              </div>
+            </div>
+
+            <label class="field-label mt" for="metaName">Name</label>
+            <input class="input" id="metaName" placeholder="Token name" maxlength="32" />
+
+            <label class="field-label mt" for="metaSymbol">Symbol</label>
+            <input class="input mono" id="metaSymbol" placeholder="SYMBOL" maxlength="12" />
+
+            <label class="field-label mt" for="metaDescription">Description</label>
+            <textarea class="input" id="metaDescription" rows="2" placeholder="One line about the token"></textarea>
+
+            <details class="fold">
+              <summary>Socials (optional)</summary>
+              <label class="field-label mt" for="metaTwitter">X / Twitter</label>
+              <input class="input mono" id="metaTwitter" placeholder="https://x.com/…" />
+              <label class="field-label mt" for="metaTelegram">Telegram</label>
+              <input class="input mono" id="metaTelegram" placeholder="https://t.me/…" />
+              <label class="field-label mt" for="metaWebsite">Website</label>
+              <input class="input mono" id="metaWebsite" placeholder="https://…" />
+            </details>
+
+            <details class="fold">
+              <summary>Advanced</summary>
+              <label class="field-label mt" for="metaImageUri">Image URI</label>
+              <input class="input mono" id="metaImageUri" placeholder="ipfs://… — filled in by the upload" />
+              <label class="field-label mt" for="metaSalt">Creator salt</label>
+              <input class="input mono" id="metaSalt" placeholder="mined by the preflight" readonly />
+              <p class="hint">Mined off-chain so the token address ends in <code class="mono">cccc</code>. The preflight fills it in before the creator signs.</p>
+              <label class="field-label mt" for="metaURI">Metadata JSON URI (tokenContractURI)</label>
+              <input class="input mono" id="metaURI" placeholder="ipfs://… — generated and pinned for you" />
+            </details>
+
+            <label class="check mt"><input type="checkbox" id="metaEditable" /><span>Metadata stays editable after launch</span></label>
+          <p class="note" id="metaNote">The image is pinned to IPFS and the metadata JSON is generated for you — the same shape Clanker reads.</p>
+
+          <div class="card-foot"><button class="btn btn-primary btn-block" id="btnPrepare">Prepare the launch</button></div>
+        </div>
+
+        <div class="card" id="launchCard">
+          <div class="card-title">Prepared launch <span class="chip">off-chain</span></div>
+          <p class="note">Preparing mines the salt, predicts the token address and simulates the launch with <code class="mono">eth_call</code>. Nothing is deployed and no gas is spent.</p>
+          <div class="kv-list" id="launchFacts">
+            <div class="kv"><span>Status</span><b id="lpStatus">not prepared</b></div>
+          </div>
+          <div class="sign-status" id="launchSignStatus" hidden></div>
+          <div class="card-foot">
+            <button class="btn btn-primary" id="btnSignLaunch" disabled>Sign launch terms</button>
+            <button class="btn btn-ghost" id="btnCopyLaunch" disabled>Copy signed launch request</button>
+            <span class="hint" id="launchCopyHint"></span>
+          </div>
+          <pre class="signed-preview" id="launchPreview" hidden></pre>
         </div>
 
         <div class="card gate" id="walletGate" hidden>
@@ -374,7 +393,7 @@
           <div class="card-title">Transaction timeline</div>
           <ol class="timeline" id="timeline">
             <li class="tl" data-state="done"><span class="tl-dot"></span><div><b>Swap 1x — all old tokens → ETH</b><small>one swap, every holder gets the same average price</small></div><code class="mono">0x91c4…8ad2</code></li>
-            <li class="tl" data-state="done"><span class="tl-dot"></span><div><b>Launch + prebuy</b><small>createLaunchAndBuy — new token, pool, single prebuy</small></div><code class="mono" id="tlLaunch">0x4e77…c901</code></li>
+            <li class="tl" data-state="done"><span class="tl-dot"></span><div><b>Launch + prebuy</b><small>createLaunchAndBuy — new token, pool, single prebuy</small></div><code class="mono" id="tlLaunch">pending</code></li>
             <li class="tl" data-state="running"><span class="tl-dot"></span><div><b>Distribute new tokens</b><small>merkle claim for 486 holders</small></div><code class="mono">pending</code></li>
           </ol>
         </div>
@@ -386,14 +405,14 @@
               <div class="token-logo accent-logo">FI</div>
               <div>
                 <div class="token-name" id="resultName">—</div>
-                <div class="token-meta mono">0x…cccc</div>
+                <div class="token-meta mono" id="resultAddr">0x…cccc</div>
               </div>
               <span class="badge badge-ok">Clanker v5</span>
             </div>
             <div class="kv-list">
-              <div class="kv"><span>Tokens distributed</span><b>486,204,110</b></div>
-              <div class="kv"><span>Pool liquidity</span><b>0.0990 ETH (locked)</b></div>
-              <div class="kv"><span>Trading fee</span><b>1.5% → old creator</b></div>
+              <div class="kv"><span>Tokens distributed</span><b id="resultTokens">—</b></div>
+              <div class="kv"><span>Pool liquidity</span><b id="resultLiq">—</b></div>
+              <div class="kv"><span>Trading fee</span><b id="resultFee">1.5% → old creator</b></div>
             </div>
             <div class="card-foot"><a class="btn btn-ghost btn-block" href="https://www.clanker.world" target="_blank" rel="noopener">open on clanker.world ↗</a></div>
           </div>

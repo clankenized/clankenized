@@ -1,20 +1,35 @@
 /* The creator's signed terms.
  *
- * Everything the old creator controls is hashed into one EIP-712 struct and
- * signed with their wallet. The vault stores that commitment and refuses to
- * launch with anything that does not match it, so a third party can trigger
- * the migration but can never change the terms.
+ * Two commitments, signed at two different moments:
  *
- * Field order matters for EIP-712 — it is part of the typehash.
+ *   MigrationTerms — signed BEFORE the collection starts. It locks the
+ *   economics (tax, fee slot) and the collection rules (minimum share of the
+ *   old supply, deadline). The tax and the fee slot have to be locked early,
+ *   otherwise the creator could raise the tax after seeing how much came in.
+ *
+ *   LaunchTerms — signed just before the launch, once the prebuy money is
+ *   there. It locks the identity of the new token (name, symbol, metadata)
+ *   and the mined salt that decides its address.
+ *
+ * The vault stores both and rebuilds the Clanker LaunchParams from them, so
+ * whoever triggers the execution cannot change anything.
  */
 
 /** Placeholder until the MigrationVault is deployed. */
-export const VAULT_ADDRESS = '0x0000000000000000000000000000000000000000';
+export const VAULT_ADDRESS = '0x1111111111111111111111111111111111111111';
 export const BASE_CHAIN_ID = 8453;
 export const NATIVE_TOKEN = '0x0000000000000000000000000000000000000000';
 
 export const TERM_TYPES = {
   MigrationTerms: [
+    { name: 'oldToken', type: 'address' },
+    { name: 'taxBps', type: 'uint16' },
+    { name: 'feeSlotRecipient', type: 'address' },
+    { name: 'feeSlotAdmin', type: 'address' },
+    { name: 'minSupplyBps', type: 'uint16' },
+    { name: 'collectionDeadline', type: 'uint64' },
+  ],
+  LaunchTerms: [
     { name: 'oldToken', type: 'address' },
     { name: 'tokenName', type: 'string' },
     { name: 'tokenSymbol', type: 'string' },
@@ -22,13 +37,9 @@ export const TERM_TYPES = {
     { name: 'metadataEditable', type: 'bool' },
     { name: 'metadataKeys', type: 'string[]' },
     { name: 'metadataValues', type: 'string[]' },
-    { name: 'taxBps', type: 'uint16' },
-    { name: 'feeSlotRecipient', type: 'address' },
-    { name: 'feeSlotAdmin', type: 'address' },
     { name: 'creatorSalt', type: 'bytes32' },
     { name: 'quoteToken', type: 'address' },
     { name: 'antiSnipeEnabled', type: 'bool' },
-    { name: 'minSupplyBps', type: 'uint16' },
     { name: 'collectionDeadline', type: 'uint64' },
   ],
 };
@@ -76,27 +87,27 @@ export function formatUtc(dateInput) {
   return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC`;
 }
 
-export function randomCreatorSalt() {
+export function randomBytes32() {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return '0x' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** Build the full typed-data payload. */
-export function buildTypedData(message) {
+export function buildTypedData(message, primaryType = 'MigrationTerms') {
   return {
     domain: domain(),
     types: TERM_TYPES,
-    primaryType: 'MigrationTerms',
+    primaryType,
     message,
   };
 }
 
 /** Ask the wallet to sign the terms. Returns the raw signature. */
-export async function signTerms(message, account) {
+export async function signTerms(message, primaryType, account) {
   const provider = window.ethereum;
   if (!provider) throw new Error('No injected wallet found.');
-  const payload = buildTypedData(message);
+  const payload = buildTypedData(message, primaryType);
   const signature = await provider.request({
     method: 'eth_signTypedData_v4',
     params: [account, JSON.stringify(payload)],

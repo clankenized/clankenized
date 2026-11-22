@@ -3,6 +3,18 @@
 Everything here was verified against Base mainnet (chain 8453) on 2026-11-21 with direct
 `eth_call`, `getLogs`, bytecode inspection and `eth_call` simulations of `createLaunchAndBuy`.
 
+## The two commitments
+
+The vault stores two EIP-712 commitments and `execute()` takes no free parameters:
+
+- **MigrationTerms** (signed before the collection): `taxBps`, the fee slot, `minSupplyBps`,
+  `collectionDeadline`. Locked early so the creator cannot raise the tax after seeing the pot.
+- **LaunchTerms** (signed just before the launch): `tokenName`, `tokenSymbol`, `tokenContractURI`,
+  `metadataEditable`, `metadataKeys/Values`, `creatorSalt`, `quoteToken`, `antiSnipeEnabled`,
+  `collectionDeadline`.
+
+See `docs/creator-terms.md` for the field lists and the reasoning.
+
 ## The launch transaction
 
 ```
@@ -11,8 +23,8 @@ factory.createLaunchAndBuy(launchParams, launchBuyParams) payable
     creator                  -> the vault (deployer)
     feeSlots[]               -> { recipient: OLD_CREATOR, admin: OLD_ADMIN,
                                   relativeWeightBps: 10000, isCreator: false }
-    tokenName / tokenSymbol  -> copied from the old token
-    tokenContractURI         -> the old metadata URI
+    tokenName / tokenSymbol  -> decided by the old creator at launch time (LaunchTerms)
+    tokenContractURI         -> the new metadata JSON URI, may be empty
     creatorSalt              -> mined locally so the token address ends with "cccc"
     quoteToken               -> address(0) for native ETH, or USDC
     expectedConfigVersion    -> read live from configVersion()

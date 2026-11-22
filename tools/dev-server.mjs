@@ -12,10 +12,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import inspectHandler from '../api/inspect.js';
 import uploadHandler from '../api/upload.js';
+import prepareHandler from '../api/prepare.js';
 
 const API_ROUTES = {
   '/api/inspect': inspectHandler,
   '/api/upload': uploadHandler,
+  '/api/prepare': prepareHandler,
 };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');

@@ -2,7 +2,7 @@ import {
   wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, randomCreatorSalt, VAULT_ADDRESS, NATIVE_TOKEN,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, VAULT_ADDRESS, NATIVE_TOKEN,
 } from './terms.js';
 
 /* Clankenized — frontend prototype.
@@ -57,9 +57,10 @@ const state = {
   tax: 1.5,
   gross: 0.1,
   step: 1,
-  creatorSalt: randomCreatorSalt(),   // replaced by the mined salt from the preflight
-  signed: null,
+  signed: null,            // the signed migration terms
+  collected: 0.0621,       // ETH actually collected when the launch starts
   imageFailed: false,
+  launch: { salt: null, prepared: null, signed: null },
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -312,25 +313,32 @@ fileInput.addEventListener('change', () => handleImage(fileInput.files[0]));
 ['dragleave', 'drop'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove('is-over'); }));
 zone.addEventListener('drop', (e) => handleImage(e.dataTransfer.files[0]));
 
-function termsMessage() {
+/* ── migration terms: signed before the collection starts ─────────────── */
+function migrationMessage() {
+  return {
+    oldToken: state.token.addr || NATIVE_TOKEN,
+    taxBps: String(Math.round(state.tax * 100)),
+    feeSlotRecipient: state.token.creator || NATIVE_TOKEN,
+    feeSlotAdmin: state.token.admin || NATIVE_TOKEN,
+    minSupplyBps: String(Math.round(Number($('#minSupplyPct').value || 0) * 100)),
+    collectionDeadline: utcToUnix($('#collectionDeadline').value),
+  };
+}
+
+/* ── launch terms: signed just before the launch ─────────────────────── */
+function launchMessage() {
   const entries = metaEntries();
-  const keys = entries.map((e) => e[0]);
-  const values = entries.map((e) => e[1]);
   return {
     oldToken: state.token.addr || NATIVE_TOKEN,
     tokenName: $('#metaName').value.trim(),
     tokenSymbol: $('#metaSymbol').value.trim(),
     tokenContractURI: $('#metaURI').value.trim(),
     metadataEditable: $('#metaEditable').checked,
-    metadataKeys: keys,
-    metadataValues: values,
-    taxBps: String(Math.round(state.tax * 100)),
-    feeSlotRecipient: state.token.creator || NATIVE_TOKEN,
-    feeSlotAdmin: state.token.admin || NATIVE_TOKEN,
-    creatorSalt: state.creatorSalt,
+    metadataKeys: entries.map((e) => e[0]),
+    metadataValues: entries.map((e) => e[1]),
+    creatorSalt: state.launch.salt || '0x' + '00'.repeat(32),
     quoteToken: NATIVE_TOKEN,
     antiSnipeEnabled: false,
-    minSupplyBps: String(Math.round(Number($('#minSupplyPct').value || 0) * 100)),
     collectionDeadline: utcToUnix($('#collectionDeadline').value),
   };
 }
@@ -346,15 +354,6 @@ function renderTerms() {
   const decimals = state.token.decimals ?? 18;
   const shown = Number(minTokens) / 10 ** decimals;
 
-  $('#metaSalt').value = state.creatorSalt;
-  $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
-  const entries = metaEntries();
-  const imageHint = state.imageFailed
-    ? ' The image could not be pinned — paste an existing IPFS URI in Advanced to attach one.'
-    : '';
-  $('#metaNote').innerHTML = (entries.length
-    ? `Clanker stores this on-chain: <b>${entries.map((e) => e[0]).join(', ')}</b>. Only the image file is pinned to IPFS — everything else lives in the token contract.`
-    : `Clanken stores the name, symbol and tax on-chain. The image is optional — real v5 tokens on Base launch without one.`) + imageHint;
   $('#sumMin').textContent = `${pct}% of supply`;
   $('#collectTarget').textContent = `${pct}% of supply`;
   $('#sumShare').textContent = 'pro-rata by deposit';
@@ -381,6 +380,7 @@ function renderTerms() {
     (warn.length ? ` <b style="color:var(--warn)">${warn.join(' · ')}</b>` : '');
 
   renderSignStatus();
+  renderLaunchSignStatus();
 }
 
 function renderSignStatus() {
@@ -417,10 +417,9 @@ $('#btnSignTerms').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address) return;
   try {
-    const message = termsMessage();
-    state.signed = await signTerms(message, wallet.address);
+    state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address);
     renderTerms();
-    toast('Terms signed by ' + short(creator), 'ok');
+    toast('Migration terms signed by ' + short(creator), 'ok');
   } catch (error) {
     toast(error.message || 'Signing was rejected', 'bad');
   }
@@ -438,12 +437,174 @@ $('#btnCopyRequest').addEventListener('click', async () => {
   }
 });
 
-renderTerms();
+/* ── launch: metadata, prepare, sign ─────────────────────────────────── */
+function renderLaunch() {
+  const entries = metaEntries();
+  const p = state.launch.prepared;
 
-['#metaName', '#metaSymbol', '#metaURI', '#metaImageUri', '#metaDescription', '#metaTwitter', '#metaTelegram', '#metaWebsite', '#minSupplyPct', '#collectionDeadline', '#metaEditable']
+  $('#metaSalt').value = state.launch.salt || '';
+  $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
+  const imageHint = state.imageFailed
+    ? ' The image could not be pinned — paste an existing IPFS URI in Advanced to attach one.'
+    : '';
+  $('#metaNote').innerHTML = (entries.length
+    ? `Clanker stores this on-chain: <b>${entries.map((e) => e[0]).join(', ')}</b>. Only the image file is pinned to IPFS — everything else lives in the token contract.`
+    : `Clanken stores the name, symbol and tax on-chain. The image is optional — real v5 tokens on Base launch without one.`) + imageHint;
+
+  const facts = $('#launchFacts');
+  if (!p) {
+    facts.innerHTML = '<div class="kv"><span>Status</span><b id="lpStatus">not prepared</b></div>';
+    $('#sumNew').textContent = '—';
+    if ($('#resultName')) $('#resultName').textContent = '—';
+    if ($('#resultAddr')) $('#resultAddr').textContent = '0x…cccc';
+    if ($('#resultTokens')) $('#resultTokens').textContent = '—';
+    if ($('#resultLiq')) $('#resultLiq').textContent = '—';
+    if ($('#tlLaunch')) $('#tlLaunch').textContent = 'pending';
+  } else {
+    facts.innerHTML = `
+      <div class="kv"><span>New token</span><b class="mono accent">${p.token}</b></div>
+      <div class="kv"><span>Pool id</span><b class="mono">${short(p.poolId)}</b></div>
+      <div class="kv"><span>Collected</span><b>${p.collectedEth} ETH</b></div>
+      <div class="kv"><span>Commission (1%)</span><b>${p.commissionEth} ETH</b></div>
+      <div class="kv"><span>Prebuy</span><b>${p.prebuyEth} ETH</b></div>
+      <div class="kv"><span>Tokens bought by the prebuy</span><b>${p.tokensBoughtFormatted}</b></div>
+      <div class="kv"><span>vs pool start price</span><b>+${p.vsStartPricePct}%</b></div>
+      <div class="kv"><span>Holders keep</span><b>${p.holdersKeepPct}% of fair value</b></div>
+      <div class="kv"><span>Creator salt</span><b class="mono">${short(p.creatorSalt)}</b></div>`;
+    $('#sumNew').textContent = short(p.token);
+    if ($('#resultName')) $('#resultName').textContent = `${$('#metaName').value.trim()} (${$('#metaSymbol').value.trim()})`;
+    if ($('#resultAddr')) $('#resultAddr').textContent = p.token;
+    if ($('#resultTokens')) $('#resultTokens').textContent = p.tokensBoughtFormatted;
+    if ($('#resultLiq')) $('#resultLiq').textContent = `${p.prebuyEth} ETH (locked)`;
+    if ($('#resultFee')) $('#resultFee').textContent = `${state.tax}% → old creator`;
+    if ($('#tlLaunch')) $('#tlLaunch').textContent = short(p.token);
+  }
+
+  renderLaunchSignStatus();
+}
+
+function renderLaunchSignStatus() {
+  const el = $('#launchSignStatus');
+  const btn = $('#btnSignLaunch');
+  const copy = $('#btnCopyLaunch');
+  const creator = state.token.creator;
+  el.hidden = false;
+
+  if (!state.launch.prepared) {
+    el.innerHTML = '<span class="check info"><span>·</span></span> Prepare the launch first — that is what mines the salt and predicts the token address.';
+    btn.disabled = true;
+  } else if (!creator) {
+    el.innerHTML = '<span class="check bad"><span>✕</span></span> The old creator address is unknown.';
+    btn.disabled = true;
+  } else if (!wallet.address) {
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${short(creator)}</b>) to sign the launch terms.`;
+    btn.disabled = true;
+  } else if (wallet.address.toLowerCase() !== creator.toLowerCase()) {
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${short(wallet.address)}</b>) is not the old creator (<b class="mono">${short(creator)}</b>).`;
+    btn.disabled = true;
+  } else {
+    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator — the launch terms are ready to sign.`;
+    btn.disabled = false;
+  }
+
+  if (!state.launch.signed) {
+    copy.disabled = true;
+    $('#launchPreview').hidden = true;
+    $('#launchCopyHint').textContent = '';
+  } else {
+    copy.disabled = false;
+    $('#launchCopyHint').textContent = 'Signed by ' + short(state.launch.signed.signer);
+    $('#launchPreview').hidden = false;
+    $('#launchPreview').textContent = JSON.stringify(state.launch.signed, null, 2);
+  }
+}
+
+$('#btnPrepare').addEventListener('click', async () => {
+  const btn = $('#btnPrepare');
+  const name = $('#metaName').value.trim();
+  const symbol = $('#metaSymbol').value.trim();
+  if (!name || !symbol) {
+    toast('The new token needs a name and a symbol', 'bad');
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Preparing…';
+  try {
+    const params = new URLSearchParams({
+      name,
+      symbol,
+      uri: $('#metaURI').value.trim(),
+      metaEditable: String($('#metaEditable').checked),
+      meta: JSON.stringify(metaEntries()),
+      taxBps: String(Math.round(state.tax * 100)),
+      feeRecipient: state.token.creator || '',
+      feeAdmin: state.token.admin || '',
+      collected: String(state.collected),
+      deadline: String(Math.floor(Date.now() / 1000) + 1200),
+      vault: VAULT_ADDRESS,
+    });
+    const res = await fetch('/api/prepare?' + params.toString());
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `prepare failed (${res.status})`);
+    state.launch.prepared = json;
+    state.launch.salt = json.creatorSalt;
+    state.launch.signed = null;
+    renderLaunch();
+    toast('Launch prepared — ' + json.token, 'ok');
+  } catch (error) {
+    toast(error.message || 'Could not prepare the launch', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Prepare the launch';
+  }
+});
+
+$('#btnSignLaunch').addEventListener('click', async () => {
+  const creator = state.token.creator;
+  if (!creator || !wallet.address || !state.launch.prepared) return;
+  try {
+    state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address);
+    renderLaunch();
+    toast('Launch terms signed by ' + short(creator), 'ok');
+  } catch (error) {
+    toast(error.message || 'Signing was rejected', 'bad');
+  }
+});
+
+$('#btnCopyLaunch').addEventListener('click', async () => {
+  if (!state.launch.signed) return;
+  const text = JSON.stringify(state.launch.signed, null, 2);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Signed launch request copied', 'ok');
+  } catch {
+    $('#launchPreview').hidden = false;
+    toast('Clipboard blocked — the request is shown below, copy it manually', 'bad');
+  }
+});
+
+renderTerms();
+renderLaunch();
+
+['#minSupplyPct', '#collectionDeadline']
   .forEach((sel) => {
     const el = $(sel);
     if (el) el.addEventListener('input', () => { state.signed = null; renderTerms(); });
+  });
+
+// any metadata change invalidates the prepared launch (the salt depends on it)
+['#metaName', '#metaSymbol', '#metaURI', '#metaImageUri', '#metaDescription', '#metaTwitter', '#metaTelegram', '#metaWebsite', '#metaEditable']
+  .forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener('input', () => {
+      state.launch.signed = null;
+      if (state.launch.prepared) {
+        state.launch.prepared = null;
+        state.launch.salt = null;
+        $('#lpStatus') && ($('#lpStatus').textContent = 'metadata changed — prepare again');
+      }
+      renderLaunch();
+    });
   });
 
 /* ── preflight ─────────────────────────────────────────────────────── */
@@ -474,7 +635,6 @@ function renderPreflight() {
   state.prebuyTokens = tokens;
   renderHolders();
   $('#sumNote').textContent = `Holders keep ${keep.toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`;
-  $('#sumNew').textContent = '0x2Fa9…CcCc';
 
   renderChart(gross, keep);
   renderFlow(gross, commission, prebuy, tokens, keep);
@@ -687,7 +847,10 @@ document.addEventListener('click', (e) => {
 });
 
 wallet.onChange.push(renderWallet);
-wallet.onChange.push(() => { if (typeof renderTerms === 'function') renderTerms(); });
+wallet.onChange.push(() => {
+  if (typeof renderTerms === 'function') renderTerms();
+  if (typeof renderLaunch === 'function') renderLaunch();
+});
 wallet.onError.push((e) => toast(e.message || 'Wallet error', 'bad'));
 watchWallet();
 renderWallet();

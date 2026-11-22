@@ -1,0 +1,185 @@
+/**
+ * GET /api/prepare — prepares a Clanker v5 launch off-chain.
+ *
+ * Given the final token identity, it mines the salt (so the token address
+ * ends in "cccc"), predicts the token address and pool id, and simulates the
+ * whole launch with `eth_call` so the creator sees the real numbers before
+ * anything is signed.
+ *
+ * Query:
+ *   name, symbol, uri, metaEditable, meta (JSON array of [key, value] pairs),
+ *   taxBps, feeRecipient, feeAdmin, collected (ETH, decimal string),
+ *   deadline (unix seconds), vault (the creator = the vault address)
+ *
+ * The salt is mined with the vault as the creator, because the salt scope
+ * includes the creator address. Until the vault is deployed, `vault` is a
+ * placeholder and the result is provisional.
+ */
+import {
+  createPublicClient, http, encodeAbiParameters,
+  decodeFunctionResult, formatUnits, zeroAddress, isAddress,
+} from 'viem';
+import { base } from 'viem/chains';
+import { TAX_ADDRESSES, TaxRWAERC20LaunchpadFactory_abi as FAB, mineTaxSalt } from 'clanker-sdk/v5';
+
+const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
+const A = TAX_ADDRESSES[8453];
+const client = createPublicClient({ chain: base, transport: http(RPC) });
+
+const PLACEHOLDER_VAULT = '0x1111111111111111111111111111111111111111';
+const COMMISSION_BPS = 100n;          // our cut: 1% of the gross prebuy
+const PERCENTAGE_SCALE = 100000000n;  // factory share scale
+const TAX_SCALE = 1000000n;           // factory tax rate scale (1e6 = 1%)
+
+const ROUTE = [{ type: 'tuple[]', components: [
+  { name: 'swapType', type: 'uint8' }, { name: 'tokenIn', type: 'address' },
+  { name: 'tokenOut', type: 'address' }, { name: 'poolAddress', type: 'address' },
+  { name: 'fee', type: 'uint24' }, { name: 'tickSpacing', type: 'int24' },
+  { name: 'hooks', type: 'address' }, { name: 'hookData', type: 'bytes' }] }];
+
+const asAddress = (v, fallback) => (isAddress(v) ? v : fallback);
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+
+export default async function handler(req, res) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'GET only' });
+    return;
+  }
+
+  const q = req.query || {};
+  const tokenName = String(q.name || '').trim();
+  const tokenSymbol = String(q.symbol || '').trim();
+  if (!tokenName || !tokenSymbol) {
+    res.status(400).json({ error: 'name and symbol are required' });
+    return;
+  }
+
+  const vault = asAddress(String(q.vault || ''), PLACEHOLDER_VAULT);
+  const taxBps = BigInt(Math.round(num(q.taxBps, 150)));
+  const feeRecipient = asAddress(String(q.feeRecipient || ''), zeroAddress);
+  const feeAdmin = asAddress(String(q.feeAdmin || ''), zeroAddress);
+  const collectedEth = num(q.collected, 0);
+  const deadline = BigInt(Math.round(num(q.deadline, Math.floor(Date.now() / 1000) + 1200)));
+  // q.meta is a JSON array of [key, value] pairs — kept as pairs so the two
+  // arrays can never drift apart (the factory rejects a mismatch).
+  let entries = [];
+  try {
+    const parsed = JSON.parse(String(q.meta || '[]'));
+    if (Array.isArray(parsed)) entries = parsed.filter((p) => Array.isArray(p) && String(p[0] || '').trim());
+  } catch { entries = []; }
+  const metaKeys = entries.map((p) => String(p[0]).trim());
+  const metaValues = entries.map((p) => String(p[1] ?? '').trim());
+  const metaEditable = String(q.metaEditable ?? 'true') === 'true';
+
+  const taxConfiguration = {
+    buyTaxRate: taxBps * (TAX_SCALE / 100n),   // bps -> 1e-6 scale
+    sellTaxRate: taxBps * (TAX_SCALE / 100n),
+    creatorAllocationShare: PERCENTAGE_SCALE,  // the whole tax goes to the creator slot
+    burnAllocationShare: 0n,
+    dividendAllocationShare: 0n,
+    integratorAllocationShare: 0n,
+    minimumDividendHolding: 0n,
+  };
+
+  const feeSlots = feeRecipient === zeroAddress ? [] : [
+    { recipient: feeRecipient, admin: feeAdmin, relativeWeightBps: 10000n, isCreator: false },
+  ];
+
+  try {
+    const configVersion = await client.readContract({ address: A.factory, abi: FAB, functionName: 'configVersion' });
+    const tokenDeployer = await client.readContract({ address: A.factory, abi: FAB, functionName: 'tokenDeployer' });
+
+    const draft = {
+      creator: vault,
+      feeSlots,
+      tokenName,
+      tokenSymbol,
+      tokenContractURI: String(q.uri || '').trim(),
+      creatorSalt: '0x' + '11'.repeat(32),
+      quoteToken: zeroAddress,
+      expectedConfigVersion: configVersion,
+      deadline,
+      metadataEditable: metaEditable,
+      metadataKeys: metaKeys,
+      metadataValues: metaValues,
+      taxConfiguration,
+      creatorFeeRecipient: feeRecipient,
+      integratorFeeRecipient: zeroAddress,
+      antiSnipeEnabled: false,
+    };
+
+    // 1. mine the salt so the token address ends in "cccc"
+    const initCodeHash = await client.readContract({
+      address: A.factory, abi: FAB, functionName: 'launchTokenInitCodeHash', args: [draft],
+    });
+    const mined = await mineTaxSalt({ caller: vault, creatorSalt: draft.creatorSalt, tokenDeployer, initCodeHash });
+
+    // 2. simulate the launch
+    const gross = BigInt(Math.round(collectedEth * 1e18));
+    const commission = (gross * COMMISSION_BPS) / 10000n;
+    const amountIn = gross - commission;
+
+    const routeData = encodeAbiParameters(ROUTE, [[
+      { swapType: 2, tokenIn: zeroAddress, tokenOut: mined.token, poolAddress: zeroAddress,
+        fee: 0, tickSpacing: 200, hooks: A.hook, hookData: '0x' },
+    ]]);
+
+    const launchParams = { ...draft, creatorSalt: mined.creatorSalt };
+
+    let simulation = null;
+    let error = null;
+    if (amountIn > 0n) {
+      const result = await client.simulateContract({
+        address: A.factory, abi: FAB, functionName: 'createLaunchAndBuy',
+        args: [launchParams, { fundingToken: zeroAddress, amountIn, minAmountOut: 1n, routeData }],
+        value: amountIn, account: vault,
+      });
+      // viem already decodes the return value for us
+      const decoded = result.result
+        ?? decodeFunctionResult({ abi: FAB, functionName: 'createLaunchAndBuy', data: result.data });
+      simulation = { token: decoded[0], poolId: decoded[1], tokens: decoded[2] };
+    } else {
+      error = 'collected is zero — nothing to prebuy';
+    }
+
+    // 3. the live quote start tick (the price moves over time)
+    const quote = await client.readContract({ address: A.factory, abi: FAB, functionName: 'quoteConfig', args: [zeroAddress] });
+    const startTick = Number(quote[2]);
+    const startPrice = Math.pow(1.0001, startTick);
+
+    const tokens = simulation ? BigInt(simulation.tokens) : 0n;
+    const fair = amountIn > 0n ? Number(amountIn) / startPrice : 0;
+    const avg = tokens > 0n ? Number(amountIn) / Number(tokens) : 0;
+    const vsStart = startPrice > 0 ? (avg / startPrice - 1) * 100 : 0;
+    const keep = fair > 0 ? (Number(tokens) / fair) * 100 : 0;
+
+    res.status(200).json({
+      provisional: vault === PLACEHOLDER_VAULT,
+      vault,
+      creatorSalt: mined.creatorSalt,
+      token: mined.token,
+      poolId: simulation ? simulation.poolId : null,
+      collectedEth: collectedEth.toFixed(6),
+      commissionEth: formatUnits(commission, 18),
+      prebuyEth: formatUnits(amountIn, 18),
+      tokensBought: tokens.toString(),
+      tokensBoughtFormatted: tokens > 0n ? Number(formatUnits(tokens, 18)).toLocaleString('en-US', { maximumFractionDigits: 0 }) : '0',
+      avgPriceEth: avg,
+      startPriceEth: startPrice,
+      vsStartPricePct: Number(vsStart.toFixed(2)),
+      holdersKeepPct: Number(keep.toFixed(1)),
+      quoteStartTick: startTick,
+      taxBps: Number(taxBps),
+      error,
+    });
+  } catch (error) {
+    let reason = null;
+    try { reason = error.walk ? error.walk() : null; } catch { /* not a ContractFunctionRevertedError */ }
+    const revertData = error?.cause?.data ?? error?.data ?? error?.cause?.cause?.data ?? null;
+    res.status(502).json({
+      error: String(error.shortMessage || error.message || error),
+      reason,
+      revertData: revertData ? String(revertData).slice(0, 120) : null,
+    });
+  }
+}
