@@ -19,6 +19,7 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { TERM_TYPES, domain as frontendDomain, setVaultAddress } from '../../../apps/web/terms.js';
+import { ACTIONS } from '../../../api/tx.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
@@ -153,14 +154,28 @@ await walletClient.writeContract({
 const migrationSignature = await creator.signTypedData({
   domain, types, primaryType: 'MigrationTerms', message: migrationTerms,
 });
-const submitTerms = await walletClient.writeContract({
-  address: vault, abi: vaultAbi, functionName: 'submitMigrationTerms',
-  args: [migrationTerms, migrationSignature],
+
+// the exact calldata the frontend gets from /api/tx — the payload shape is
+// the one the browser sends (the numbers arrive as strings)
+const submitTermsTx = await ACTIONS.submitMigrationTerms({
+  vault,
+  terms: {
+    oldToken: migrationTerms.oldToken,
+    taxBps: String(migrationTerms.taxBps),
+    feeSlotRecipient: migrationTerms.feeSlotRecipient,
+    feeSlotAdmin: migrationTerms.feeSlotAdmin,
+    minSupplyBps: String(migrationTerms.minSupplyBps),
+    collectionDeadline: String(migrationTerms.collectionDeadline),
+  },
+  signature: migrationSignature,
+});
+const submitTerms = await walletClient.sendTransaction({
+  to: submitTermsTx.to, data: submitTermsTx.data, value: BigInt(submitTermsTx.value),
 });
 await publicClient.waitForTransactionReceipt({ hash: submitTerms });
 const stored = await publicClient.readContract({ address: vault, abi: vaultAbi, functionName: 'migrationTerms' });
 check(
-  'the vault stored the migration terms',
+  'the vault stored the migration terms (calldata from /api/tx)',
   Number(stored[1]) === 150 && stored[2].toLowerCase() === creator.address.toLowerCase(),
   `taxBps=${stored[1]} creator=${stored[2]}`,
 );
@@ -168,11 +183,13 @@ check(
 /* ── 3. the launch terms signature is accepted ───────────────────────── */
 const holderClient = createWalletClient({ chain, transport: http(RPC), account: holder });
 // the holder deposits the way a real holder would: approve, then deposit()
-await holderClient.writeContract({
-  address: oldToken, abi: tokenAbi, functionName: 'approve', args: [vault, minted],
-});
-const depositHash = await holderClient.writeContract({
-  address: vault, abi: vaultAbi, functionName: 'deposit', args: [minted],
+// both through the calldata /api/tx builds
+const approveTx = await ACTIONS.approve({ token: oldToken, spender: vault, amount: minted.toString() });
+await holderClient.sendTransaction({ to: approveTx.to, data: approveTx.data, value: BigInt(approveTx.value) });
+
+const depositTx = await ACTIONS.deposit({ vault, amount: minted.toString() });
+const depositHash = await holderClient.sendTransaction({
+  to: depositTx.to, data: depositTx.data, value: BigInt(depositTx.value),
 });
 await publicClient.waitForTransactionReceipt({ hash: depositHash });
 const status = await publicClient.readContract({ address: vault, abi: vaultAbi, functionName: 'depositStatus' });
@@ -183,16 +200,34 @@ const launchSignature = await creator.signTypedData({
 });
 let launchAccepted = true;
 try {
-  const submitLaunch = await walletClient.writeContract({
-    address: vault, abi: vaultAbi, functionName: 'submitLaunchTerms',
-    args: [launchTerms, launchSignature],
+  const submitLaunchTx = await ACTIONS.submitLaunchTerms({
+    vault,
+    terms: {
+      oldToken: launchTerms.oldToken,
+      tokenName: launchTerms.tokenName,
+      tokenSymbol: launchTerms.tokenSymbol,
+      tokenContractURI: launchTerms.tokenContractURI,
+      metadataEditable: launchTerms.metadataEditable,
+      metadataKeys: launchTerms.metadataKeys,
+      metadataValues: launchTerms.metadataValues,
+      creatorSalt: launchTerms.creatorSalt,
+      quoteToken: launchTerms.quoteToken,
+      antiSnipeEnabled: launchTerms.antiSnipeEnabled,
+      collectionDeadline: String(launchTerms.collectionDeadline),
+      routeData: launchTerms.routeData,
+      minSwapOut: String(launchTerms.minSwapOut),
+    },
+    signature: launchSignature,
+  });
+  const submitLaunch = await walletClient.sendTransaction({
+    to: submitLaunchTx.to, data: submitLaunchTx.data, value: BigInt(submitLaunchTx.value),
   });
   await publicClient.waitForTransactionReceipt({ hash: submitLaunch });
 } catch (error) {
   launchAccepted = false;
   console.log('   submitLaunchTerms failed:', error.shortMessage || error.message);
 }
-check('the launch terms signature is accepted', launchAccepted);
+check('the launch terms signature is accepted (calldata from /api/tx)', launchAccepted);
 
 console.log(`\n${failures.length ? 'FAILURES: ' + failures.join(', ') : 'all checks passed'}`);
 process.exit(failures.length ? 1 : 0);

@@ -14,12 +14,16 @@ import inspectHandler from '../api/inspect.js';
 import uploadHandler from '../api/upload.js';
 import prepareHandler from '../api/prepare.js';
 import vaultHandler from '../api/vault.js';
+import txHandler from '../api/tx.js';
+import keeperHandler from '../api/keeper.js';
 
 const API_ROUTES = {
   '/api/inspect': inspectHandler,
   '/api/upload': uploadHandler,
   '/api/prepare': prepareHandler,
   '/api/vault': vaultHandler,
+  '/api/tx': txHandler,
+  '/api/keeper': keeperHandler,
 };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');

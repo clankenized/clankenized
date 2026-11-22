@@ -5,6 +5,9 @@ import {
 import {
   signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN,
 } from './terms.js';
+import {
+  readMigration, readState, readBalance, sendTx, runKeeper,
+} from './chain.js';
 
 /* Clankenized — frontend prototype.
  * Numbers come from real eth_call simulations against Clanker v5 on Base
@@ -83,6 +86,10 @@ const state = {
   collected: 0.0621,       // ETH actually collected when the launch starts
   imageFailed: false,
   launch: { salt: null, prepared: null, signed: null },
+  // the migration vault — one per migration, deployed with CREATE2
+  vault: { id: '', address: '', deployed: false, factory: '' },
+  // what the chain says about the vault
+  chain: null,
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -195,6 +202,7 @@ async function detect() {
     $('#metaName').value = d.name || '';
     $('#metaSymbol').value = (d.symbol || '').toUpperCase().slice(0, 12);
     syncCreatorAdmin();
+    refreshMigration();
   } catch (e) {
     $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';
     renderDetected({
@@ -203,6 +211,8 @@ async function detect() {
       version: 'unverified', versionClass: 'badge-warn',
       checks: [{ ok: false, label: 'No pool with liquidity found for this address on Base' }],
     }, { state: 'unverified', live: false, status: 'Could not read this address.' });
+    state.token.addr = raw;
+    refreshMigration();
   } finally {
     btn.disabled = false;
     btn.textContent = 'Detect';
@@ -220,6 +230,131 @@ $('#srcAdmin').addEventListener('input', syncCreatorAdmin);
 
 $('#btnDetect').addEventListener('click', () => detect());
 $('#btnDemo').addEventListener('click', () => { $('#tokenInput').value = DEMO; detect(); });
+
+/* ── the migration vault ─────────────────────────────────────────────── */
+/* One vault per migration, deployed by the VaultFactory with CREATE2. The
+ * address is therefore known before anything is deployed: the creator checks
+ * the bytecode, signs the terms against that address and only then pays for
+ * the deployment. Both signatures are made against the vault address, so a
+ * signature is only ever valid for the migration it was made for. */
+
+const EXPLORER = 'https://basescan.org';
+const explorerTx = (hash) => `${EXPLORER}/tx/${hash}`;
+const explorerAddress = (address) => `${EXPLORER}/address/${address}`;
+
+/** Ask the factory for the vault of this migration. */
+async function refreshMigration() {
+  const oldToken = state.token.addr;
+  if (!isAddr(oldToken)) return;
+  try {
+    const m = await readMigration(oldToken, 0);
+    const changed = state.vault.address
+      && state.vault.address.toLowerCase() !== m.vault.toLowerCase();
+    state.vault = { id: m.id, address: m.vault, deployed: m.deployed, factory: m.factory };
+    setVaultAddress(m.vault);
+    if (changed) {
+      // a different vault means a different domain: the signatures are void
+      state.signed = null;
+      state.launch.signed = null;
+      state.launch.prepared = null;
+      state.launch.salt = null;
+    }
+    renderVault();
+    await refreshVaultState();
+  } catch (error) {
+    console.warn('[clankenized] migration lookup failed:', error.message);
+    renderVault(error.message);
+  }
+}
+
+/** Read the vault: the terms, the collection and the launch. */
+async function refreshVaultState() {
+  if (!state.vault.address) return;
+  try {
+    state.chain = await readState(state.vault.address, wallet.address || '');
+    renderVault();
+    renderCollection();
+    renderLaunch();
+  } catch (error) {
+    // a vault that is not deployed yet has no code — that is not an error
+    if (state.vault.deployed) {
+      console.warn('[clankenized] vault state unavailable:', error.message);
+    }
+  }
+}
+
+function renderVault(error) {
+  const el = $('#vaultStatus');
+  const addrEl = $('#vaultAddress');
+  const idEl = $('#vaultId');
+  if (!el) return;
+
+  if (error) {
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The vault factory is not reachable — ${error}`;
+    return;
+  }
+
+  const v = state.vault;
+  if (!v.address) {
+    el.innerHTML = '<span class="check info"><span>·</span></span> Detect the old token to get the migration vault.';
+    return;
+  }
+  if (idEl) idEl.textContent = v.id ? `${v.id.slice(0, 10)}…${v.id.slice(-6)}` : '—';
+  if (addrEl) {
+    addrEl.innerHTML = `<a href="${explorerAddress(v.address)}" target="_blank" rel="noopener" class="mono">${v.address}</a>`;
+  }
+
+  const chain = state.chain;
+  if (!v.deployed) {
+    el.innerHTML = '<span class="check info"><span>·</span></span> The vault address is known — it is deployed with CREATE2, so the creator can check the bytecode before anything is spent.';
+  } else if (chain && chain.migrationTermsSet) {
+    el.innerHTML = '<span class="check ok"><span>✔</span></span> The vault is deployed and the migration terms are on chain.';
+  } else {
+    el.innerHTML = '<span class="check ok"><span>✔</span></span> The vault is deployed — the migration terms can be submitted.';
+  }
+
+  const deployBtn = $('#btnDeployVault');
+  const submitBtn = $('#btnSubmitTerms');
+  if (deployBtn) deployBtn.hidden = v.deployed;
+  if (submitBtn) submitBtn.hidden = !v.deployed || !state.signed;
+}
+
+$('#btnDeployVault')?.addEventListener('click', async () => {
+  const btn = $('#btnDeployVault');
+  btn.disabled = true;
+  btn.textContent = 'Deploying…';
+  try {
+    const { hash } = await sendTx('deployMigration', { migrationId: state.vault.id });
+    toast('Vault deployed — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The deployment failed', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Deploy the vault';
+  }
+});
+
+$('#btnSubmitTerms')?.addEventListener('click', async () => {
+  const btn = $('#btnSubmitTerms');
+  if (!state.signed) return;
+  btn.disabled = true;
+  btn.textContent = 'Submitting…';
+  try {
+    const { hash } = await sendTx('submitMigrationTerms', {
+      vault: state.vault.address,
+      terms: state.signed.message,
+      signature: state.signed.signature,
+    });
+    toast('Migration terms submitted — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The submission failed', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit the migration terms';
+  }
+});
 
 /* ── tax ───────────────────────────────────────────────────────────── */
 function renderTax() {
@@ -405,6 +540,8 @@ function renderTerms() {
 
   renderSignStatus();
   renderLaunchSignStatus();
+  renderVault();
+  renderLaunchState();
 }
 
 function renderSignStatus() {
@@ -505,6 +642,7 @@ function renderLaunch() {
   }
 
   renderLaunchSignStatus();
+  renderLaunchState();
 }
 
 function renderLaunchSignStatus() {
@@ -613,6 +751,95 @@ $('#btnCopyLaunch').addEventListener('click', async () => {
   }
 });
 
+/* ── the launch, on chain ───────────────────────────────────────────── */
+/* The off-chain preparation is only half of it: the signed terms still have
+ * to reach the vault, and then the migration itself has to run. The keeper
+ * fetches the 0x quote and executes — a quote expires within seconds, so it
+ * cannot be part of the creator's signature. */
+function renderLaunchState() {
+  const chain = state.chain;
+  const submitBtn = $('#btnSubmitLaunch');
+  const runBtn = $('#btnRunMigration');
+  const status = $('#launchChainStatus');
+  if (!status) return;
+
+  if (!chain || !chain.migrationTermsSet) {
+    status.innerHTML = '<span class="check info"><span>·</span></span> The migration terms have to be on chain before the launch can happen.';
+    if (submitBtn) submitBtn.hidden = true;
+    if (runBtn) runBtn.hidden = true;
+  } else if (!chain.launchTermsSet) {
+    const ready = Boolean(state.launch.signed);
+    status.innerHTML = ready
+      ? '<span class="check ok"><span>✔</span></span> The launch terms are signed — submit them to the vault.'
+      : '<span class="check info"><span>·</span></span> The launch terms are not signed yet.';
+    if (submitBtn) { submitBtn.hidden = !ready; submitBtn.disabled = !ready; }
+    if (runBtn) runBtn.hidden = true;
+  } else if (!chain.executed) {
+    status.innerHTML = '<span class="check ok"><span>✔</span></span> The launch terms are on chain — the migration can run now.';
+    if (submitBtn) submitBtn.hidden = true;
+    if (runBtn) { runBtn.hidden = false; runBtn.disabled = false; }
+  } else {
+    status.innerHTML = `<span class="check ok"><span>✔</span></span> The migration ran — the new token is <b class="mono">${chain.newToken}</b>.`;
+    if (submitBtn) submitBtn.hidden = true;
+    if (runBtn) runBtn.hidden = true;
+  }
+
+  // the timeline follows the chain
+  const items = [
+    { id: '#tlSwap', done: Boolean(chain?.executed), running: Boolean(chain?.launchTermsSet && !chain?.executed) },
+    { id: '#tlLaunch', done: Boolean(chain?.executed), running: false },
+    { id: '#tlDist', done: Boolean(chain?.executed && chain?.totalClaimed === chain?.totalDistributed), running: Boolean(chain?.executed) },
+  ];
+  for (const item of items) {
+    const el = $(item.id);
+    if (!el) continue;
+    const li = el.closest('li');
+    if (!li) continue;
+    li.dataset.state = item.done ? 'done' : item.running ? 'running' : 'pending';
+  }
+  const launchCode = $('#tlLaunch');
+  if (launchCode && chain?.newToken && chain.newToken !== '0x0000000000000000000000000000000000000000') {
+    launchCode.textContent = chain.newToken;
+  }
+}
+
+$('#btnSubmitLaunch')?.addEventListener('click', async () => {
+  const btn = $('#btnSubmitLaunch');
+  if (!state.launch.signed) return;
+  btn.disabled = true;
+  btn.textContent = 'Submitting…';
+  try {
+    const { hash } = await sendTx('submitLaunchTerms', {
+      vault: state.vault.address,
+      terms: state.launch.signed.message,
+      signature: state.launch.signed.signature,
+    });
+    toast('Launch terms submitted — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The submission failed', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit the launch terms';
+  }
+});
+
+$('#btnRunMigration')?.addEventListener('click', async () => {
+  const btn = $('#btnRunMigration');
+  btn.disabled = true;
+  btn.textContent = 'Running…';
+  try {
+    const result = await runKeeper(state.vault.address);
+    toast('Migration executed — the new token is ' + result.newToken, 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The migration failed', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Run the migration';
+  }
+});
+
 renderTerms();
 renderLaunch();
 
@@ -663,7 +890,7 @@ function renderPreflight() {
   el.style.color = vs < 5 ? 'var(--accent)' : vs < 25 ? 'var(--warn)' : 'var(--bad)';
 
   state.prebuyTokens = tokens;
-  renderHolders();
+  renderCollection();
   $('#sumNote').textContent = `Holders keep ${keep.toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`;
 
   renderChart(gross, keep);
@@ -722,59 +949,169 @@ function renderFlow(gross, commission, prebuy, tokens, keep) {
     </div>`;
 }
 
-/* ── holders / claims ──────────────────────────────────────────────── */
-const HOLDERS = [
-  { addr: '0x3A91…c40e', tokens: 1284000, usd: 8140, status: 'opted in' },
-  { addr: '0x77B2…19af', tokens: 842110, usd: 5336, status: 'opted in' },
-  { addr: '0x0Ec4…8b71', tokens: 511980, usd: 3244, status: 'opted in' },
-  { addr: '0xB81f…5d02', tokens: 300220, usd: 1902, status: 'opted in' },
-  { addr: '0x44D0…9a3e', tokens: 188470, usd: 1194, status: 'pending' },
-  { addr: '0x9A12…f7c8', tokens: 96300, usd: 610, status: 'pending' },
-];
-const deposited = HOLDERS.filter((h) => h.status === 'opted in');
-const depositedTotal = deposited.reduce((sum, h) => sum + h.tokens, 0);
+/* ── the collection ──────────────────────────────────────────────────── */
+/* The deposits live in the vault. Everything below is read from the contract:
+ * the vault holds the old tokens until the migration runs, and nothing is
+ * swapped before that. The vault stores one number per holder, so the totals
+ * are exact even though the vault keeps no list of who opted in. */
 
-/**
- * How a holder's share of the new token is worked out.
- *
- * The prebuy buys `prebuyTokens` new tokens with the whole collected balance.
- * Every holder gets the same average price, so their share is strictly
- * proportional to what they put in:
- *
- *     newTokens_i = (deposit_i / totalDeposited) x prebuyTokens
- *
- * The vault stores these amounts in a merkle tree and holders claim them
- * individually — the new token charges no transfer fee, so a claim delivers
- * exactly the amount in the leaf.
- */
-function shareOf(holder) {
-  const prebuyTokens = state.prebuyTokens || 0;
-  if (!depositedTotal || holder.status !== 'opted in') return null;
-  return (holder.tokens / depositedTotal) * prebuyTokens;
+const asNumber = (value, decimals) => {
+  const n = Number(value || 0);
+  return decimals > 0 ? n / 10 ** decimals : n;
+};
+
+function renderCollection() {
+  const chain = state.chain;
+  const fill = $('#optInFill');
+  if (!fill) return;
+
+  const target = $('#collectTarget');
+  const vaultAddr = $('#collectVault');
+  const depositHint = $('#depositHint');
+  const depositInput = $('#depositAmount');
+  const depositBtn = $('#btnDeposit');
+  const rows = $('#holderRows');
+  const claimRows = $('#claimRows');
+
+  if (vaultAddr) {
+    vaultAddr.innerHTML = state.vault.address
+      ? `<a href="${explorerAddress(state.vault.address)}" target="_blank" rel="noopener" class="mono">${state.vault.address}</a>`
+      : '—';
+  }
+
+  if (!chain || !chain.migrationTermsSet) {
+    fill.style.width = '0%';
+    $('#optInText').textContent = 'The collection has not started — the migration terms are not on chain yet.';
+    $('#optInValue').textContent = '—';
+    if (target) target.textContent = '—';
+    if (rows) rows.innerHTML = '<tr><td colspan="5" class="dim">The migration terms have to be on chain before anybody can deposit.</td></tr>';
+    if (claimRows) claimRows.innerHTML = '';
+    if (depositBtn) depositBtn.disabled = true;
+    if (depositHint) depositHint.textContent = 'Connect the vault first — the collection opens once the migration terms are submitted.';
+    return;
+  }
+
+  const deposited = BigInt(chain.deposited || '0');
+  const required = BigInt(chain.required || '0');
+  const decimals = chain.decimals ?? 18;
+  const symbol = chain.symbol || 'tokens';
+  const pct = required > 0n ? Number((deposited * 10000n) / required) / 100 : 0;
+
+  fill.style.width = Math.min(100, pct) + '%';
+  $('#optInText').textContent =
+    `${fmtNumber(asNumber(deposited, decimals))} of ${fmtNumber(asNumber(required, decimals))} ${symbol} collected`;
+  $('#optInValue').textContent = chain.minimumMet
+    ? 'minimum reached'
+    : `${(100 - pct).toFixed(1)}% to go`;
+  if (target) {
+    target.textContent = `${fmtNumber(asNumber(required, decimals))} ${symbol}`
+      + ` (${(Number(chain.migrationTerms?.minSupplyBps || 0) / 100).toFixed(1)}% of the supply)`;
+  }
+
+  // the connected holder's own row
+  const holder = chain.holder;
+  const ownDeposit = holder ? BigInt(holder.deposit || '0') : 0n;
+  const claimable = holder ? BigInt(holder.claimable || '0') : 0n;
+  const share = chain.executed && chain.totalDistributed !== '0'
+    ? (BigInt(chain.totalDistributed) * ownDeposit) / (deposited || 1n)
+    : 0n;
+
+  if (rows) {
+    if (!wallet.address) {
+      rows.innerHTML = '<tr><td colspan="5" class="dim">Connect a wallet to see your own deposit.</td></tr>';
+    } else {
+      rows.innerHTML = `
+        <tr>
+          <td class="mono">${wallet.address}</td>
+          <td class="mono">${fmtNumber(asNumber(ownDeposit, decimals))}</td>
+          <td>—</td>
+          <td class="mono">${fmtNumber(asNumber(share, decimals))}</td>
+          <td><span class="badge ${ownDeposit > 0n ? 'badge-ok' : ''}">${ownDeposit > 0n ? 'opted in' : 'not yet'}</span></td>
+        </tr>`;
+    }
+  }
+
+  if (claimRows) {
+    if (!wallet.address || ownDeposit === 0n) {
+      claimRows.innerHTML = `<tr><td colspan="4" class="dim">${wallet.address ? 'Nothing to claim yet.' : 'Connect a wallet to claim.'}</td></tr>`;
+    } else {
+      claimRows.innerHTML = `
+        <tr><td class="mono">${wallet.address}</td>
+        <td class="mono">${fmtNumber(asNumber(ownDeposit, decimals))}</td>
+        <td class="mono">${fmtNumber(asNumber(claimable, decimals))}</td>
+        <td><button class="linkish" id="btnClaim">claim</button></td></tr>`;
+      $('#btnClaim')?.addEventListener('click', () => claimTokens());
+    }
+  }
+
+  // the deposit form
+  if (depositBtn) {
+    depositBtn.disabled = chain.cancelled || chain.executed;
+    depositBtn.textContent = chain.executed ? 'Migration done' : 'Deposit my tokens';
+  }
+  if (depositHint) {
+    const balance = holder ? asNumber(holder.balance, decimals) : 0;
+    if (chain.executed) {
+      depositHint.textContent = 'The migration ran — claim your new tokens below.';
+    } else if (chain.cancelled) {
+      depositHint.textContent = 'The migration was cancelled — every holder can refund their deposit.';
+    } else {
+      depositHint.textContent = wallet.address
+        ? `Your balance: ${fmtNumber(balance)} ${symbol}. Approving and depositing costs one approve and one deposit — nothing moves until the migration runs.`
+        : 'Connect your wallet to approve the vault and deposit your old tokens.';
+    }
+  }
+  if (depositInput && document.activeElement !== depositInput) {
+    const balance = holder ? holder.balance : '0';
+    depositInput.value = balance !== '0' ? String(asNumber(balance, decimals)) : '';
+  }
 }
 
-function renderHolders() {
-  $('#holderRows').innerHTML = HOLDERS.map((h) => {
-    const share = shareOf(h);
-    return `
-  <tr>
-    <td class="mono">${h.addr}</td>
-    <td class="mono">${h.tokens.toLocaleString('en-US')}</td>
-    <td>$${h.usd.toLocaleString('en-US')}</td>
-    <td class="mono">${share === null ? '—' : Math.round(share).toLocaleString('en-US')}</td>
-    <td><span class="badge ${h.status === 'opted in' ? 'badge-ok' : ''}">${h.status}</span></td>
-  </tr>`;
-  }).join('');
+/** Approve the vault and deposit the old tokens. */
+async function depositTokens() {
+  const chain = state.chain;
+  const input = $('#depositAmount');
+  const btn = $('#btnDeposit');
+  if (!chain || !chain.migrationTermsSet) return;
+  const decimals = chain.decimals ?? 18;
+  const amount = String(input?.value || '').trim();
+  if (!amount || Number(amount) <= 0) {
+    toast('Enter how many tokens you want to deposit', 'bad');
+    return;
+  }
+  const raw = BigInt(Math.round(Number(amount) * 10 ** decimals));
 
-  $('#claimRows').innerHTML = deposited.map((h) => {
-    const share = shareOf(h) || 0;
-    return `
-  <tr><td class="mono">${h.addr}</td><td class="mono">${h.tokens.toLocaleString('en-US')}</td>
-  <td class="mono">${Math.round(share).toLocaleString('en-US')}</td>
-  <td><button class="linkish">claim</button></td></tr>`;
-  }).join('');
+  btn.disabled = true;
+  btn.textContent = 'Approving…';
+  try {
+    await sendTx('approve', { token: chain.oldToken, spender: state.vault.address, amount: raw.toString() });
+    btn.textContent = 'Depositing…';
+    await sendTx('deposit', { vault: state.vault.address, amount: raw.toString() });
+    toast('Deposit confirmed', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The deposit failed', 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Deposit my tokens';
+  }
 }
-renderHolders();
+
+/** Pull the share of the new tokens that belongs to the connected holder. */
+async function claimTokens() {
+  const btn = $('#btnClaim');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('claim', { vault: state.vault.address });
+    toast('Claimed — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The claim failed', 'bad');
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#btnDeposit')?.addEventListener('click', () => depositTokens());
 
 /* ── theme ─────────────────────────────────────────────────────────── */
 $('#btnTheme').addEventListener('click', () => {

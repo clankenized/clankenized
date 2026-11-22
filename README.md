@@ -135,6 +135,7 @@ The frontend already builds, signs and exports both payloads
 | `PINATA_JWT` | an alternative to the two above — it expires after an hour |
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
 | `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0xBe6b0e07D0986c93470FADf44200ECC643FFb47C` |
+| `KEEPER_PRIVATE_KEY` | the swap operator key — the keeper prepares the route and runs the migration (it falls back to `CLANKENIZED_PK`) |
 
 Nothing is pinned and no quote is fetched without them: the token launches
 without an image, and the creator can paste an existing `ipfs://` URI instead.
@@ -159,9 +160,37 @@ tree and no keeper in the middle.
 ```bash
 cd packages/contracts && forge test     # 40 tests
 node packages/contracts/scripts/verify-frontend-signatures.mjs   # the frontend's signatures fit
+node tools/e2e-onchain.mjs                                       # the browser drives the real contracts
 ```
 
 See `packages/contracts/README.md`.
+
+## The API
+
+The browser never encodes calldata — the backend builds the unsigned transaction with viem
+and the wallet sends it. That keeps one implementation of the ABI.
+
+| endpoint | what it does |
+|---|---|
+| `GET /api/inspect?address=0x…` | read the old token from the chain |
+| `GET /api/tx?op=migration&oldToken=0x…` | the migration id and the vault address it will have |
+| `GET /api/tx?op=state&vault=0x…&holder=0x…` | the vault state: the terms, the collection, the launch, the claim |
+| `GET /api/tx?op=balance&token=0x…&holder=0x…` | a token balance |
+| `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepDust`) |
+| `POST /api/keeper` | the keeper: 0x quote → `prepareSwap` → `execute` |
+| `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch |
+| `POST /api/upload` | pin the image and the metadata JSON to IPFS |
+
+## The flow
+
+1. the creator detects the old token — the app asks the factory for the vault address of
+   that migration (CREATE2, so it is known before anything is deployed);
+2. the creator signs the migration terms against that address;
+3. anyone deploys the vault (`deployMigration`) and submits the signed terms;
+4. the holders approve the vault once and deposit their old tokens;
+5. the creator signs the launch terms, the app submits them;
+6. the keeper fetches the 0x quote, prepares the route and runs `execute()`;
+7. every holder pulls their share with `claim()`.
 
 ## Status
 
@@ -173,11 +202,13 @@ the chain, so the name, symbol, supply, creator, fee slots, pool and liquidity a
 token's address and pool id and simulates the whole `createLaunchAndBuy` with `eth_call`,
 so the numbers on the execute screen come from the factory itself.
 
-The migration itself is still a prototype — the numbers come from real simulations.
+The contracts are deployed on Base and the app talks to them: the vault, the terms, the
+deposits, the launch and the claim are all on chain (see `tools/e2e-onchain.mjs`).
 
-Not built yet: the swap executor (aggregator or direct router — the vault's interface is
-ready, the implementation is not), the backend job state and the deployment of the vault
-itself.
+Not built yet: the migration record backend (the migrations are addressed by their id, not
+stored), the refund and cancel buttons, and the holder list — the vault stores one number
+per holder and no list, so the totals are exact but the opt-ins cannot be enumerated
+without reading the logs.
 
 ## Verified Clanker v5 facts (Base, 2026-11-21)
 

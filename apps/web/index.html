@@ -218,6 +218,20 @@
           </div>
           <pre class="signed-preview" id="signedPreview" hidden></pre>
         </div>
+
+        <div class="card" id="vaultCard">
+          <div class="card-title">Migration vault <span class="chip">one per migration</span></div>
+          <p class="note">The vault holds the old tokens, runs the single swap and launches the new token. It is deployed with CREATE2, so its address is known before anything is spent — check the bytecode on the explorer, sign the terms against it, and only then pay for the deployment. Anyone can pay for it, so the creator never has to trust somebody else.</p>
+          <div class="kv-list">
+            <div class="kv"><span>Migration id</span><b class="mono" id="vaultId">—</b></div>
+            <div class="kv"><span>Vault address</span><b class="mono" id="vaultAddress">—</b></div>
+          </div>
+          <div class="sign-status" id="vaultStatus"></div>
+          <div class="card-foot">
+            <button class="btn btn-primary" id="btnDeployVault">Deploy the vault</button>
+            <button class="btn btn-primary" id="btnSubmitTerms" hidden>Submit the migration terms</button>
+          </div>
+        </div>
       </section>
 
       <!-- ───────────────────────────── STEP 3 ───────────────────────────── -->
@@ -284,23 +298,36 @@
 
         <div class="card">
           <div class="card-title">Opt-in progress</div>
-          <div class="progress"><div class="progress-fill" id="optInFill" style="width:38%"></div></div>
-          <div class="progress-meta"><span id="optInText">486 of 1,284 holders opted in</span><b id="optInValue">0.0621 ETH collected</b></div>
+          <div class="progress"><div class="progress-fill" id="optInFill" style="width:0%"></div></div>
+          <div class="progress-meta"><span id="optInText">The collection has not started yet.</span><b id="optInValue">—</b></div>
           <div class="kv-list">
-            <div class="kv"><span>Target (minimum share of supply)</span><b id="collectTarget">10% of supply</b></div>
-            <div class="kv"><span>Vault address</span><b class="mono">0x9F3c…7B21</b></div>
-            <div class="kv"><span>Approval method</span><b>Permit2 (gasless) or ERC-20 approve</b></div>
+            <div class="kv"><span>Target (minimum share of supply)</span><b id="collectTarget">—</b></div>
+            <div class="kv"><span>Vault address</span><b class="mono" id="collectVault">—</b></div>
+            <div class="kv"><span>Approval method</span><b>ERC-20 approve, one transaction</b></div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">Recent opt-ins</div>
+          <div class="card-title">Your deposit</div>
+          <p class="note">Approve the vault once and deposit your old tokens. Nothing moves until the migration is executed — the tokens stay in the vault, and if the migration never runs you get them back.</p>
+          <label class="field-label" for="depositAmount">Amount</label>
+          <div class="input-row">
+            <input class="input mono" id="depositAmount" type="text" inputmode="decimal" placeholder="0" />
+            <span class="suffix" id="depositSymbol">tokens</span>
+          </div>
+          <p class="hint" id="depositHint">Connect your wallet to approve the vault and deposit your old tokens.</p>
+          <div class="card-foot"><button class="btn btn-primary btn-block" id="btnDeposit" disabled>Deposit my tokens</button></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Your opt-in</div>
           <div class="table-wrap">
             <table class="table">
               <thead><tr><th>Holder</th><th>Old tokens in</th><th>Value @ pool</th><th>New tokens</th><th>Status</th></tr></thead>
               <tbody id="holderRows"></tbody>
             </table>
           </div>
+          <p class="hint">The vault stores one number per holder, so the totals above are exact — it keeps no list of who opted in.</p>
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnToStep5">Execute migration</button></div>
         </div>
       </section>
@@ -380,6 +407,11 @@
             <span class="hint" id="launchCopyHint"></span>
           </div>
           <pre class="signed-preview" id="launchPreview" hidden></pre>
+          <div class="sign-status" id="launchChainStatus"></div>
+          <div class="card-foot">
+            <button class="btn btn-primary" id="btnSubmitLaunch" hidden>Submit the launch terms</button>
+            <button class="btn btn-primary" id="btnRunMigration" hidden>Run the migration</button>
+          </div>
         </div>
 
         <div class="card gate" id="walletGate" hidden>
@@ -394,9 +426,9 @@
         <div class="card">
           <div class="card-title">Transaction timeline</div>
           <ol class="timeline" id="timeline">
-            <li class="tl" data-state="done"><span class="tl-dot"></span><div><b>Swap 1x — all old tokens → ETH</b><small>one swap, every holder gets the same average price</small></div><code class="mono">0x91c4…8ad2</code></li>
-            <li class="tl" data-state="done"><span class="tl-dot"></span><div><b>Launch + prebuy</b><small>createLaunchAndBuy — new token, pool, single prebuy</small></div><code class="mono" id="tlLaunch">pending</code></li>
-            <li class="tl" data-state="running"><span class="tl-dot"></span><div><b>Distribute new tokens</b><small>merkle claim for 486 holders</small></div><code class="mono">pending</code></li>
+            <li class="tl" id="tlSwapItem" data-state="pending"><span class="tl-dot"></span><div><b>Swap 1x — all old tokens → ETH</b><small>one swap, every holder gets the same average price</small></div><code class="mono" id="tlSwap">pending</code></li>
+            <li class="tl" id="tlLaunchItem" data-state="pending"><span class="tl-dot"></span><div><b>Launch + prebuy</b><small>createLaunchAndBuy — new token, pool, single prebuy</small></div><code class="mono" id="tlLaunch">pending</code></li>
+            <li class="tl" id="tlDistItem" data-state="pending"><span class="tl-dot"></span><div><b>Distribute new tokens</b><small>every holder pulls their own share</small></div><code class="mono" id="tlDist">pending</code></li>
           </ol>
         </div>
 

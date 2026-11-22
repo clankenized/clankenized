@@ -321,6 +321,57 @@ The 0x API needs an API key. The quote has to name the **executor** as the
 taker, because the executor is the contract that holds the tokens when the
 AllowanceHolder pulls them.
 
+### The keeper, as code
+
+`api/keeper.js` does exactly that: it reads the vault, fetches the quote, calls
+`prepareSwap()` with the quote's calldata and the quote's expiry, and then
+calls `execute()`. It refuses to run unless the key it holds is the swap
+operator of that vault.
+
+```bash
+curl -X POST https://<host>/api/keeper \
+  -H 'content-type: application/json' \
+  -d '{"vault":"0x…"}'
+```
+
+It needs `ZEROX_API_KEY` and `KEEPER_PRIVATE_KEY` (it falls back to
+`CLANKENIZED_PK`). The keeper is the only place a private key is used on the
+server — everything else the browser does with the user's own wallet.
+
+### The frontend never encodes calldata
+
+`api/tx.js` builds the unsigned transaction for every vault call with viem and
+the wallet sends it:
+
+```
+GET  /api/tx?op=migration&oldToken=0x…&attempt=0   → { id, vault, deployed }
+GET  /api/tx?op=state&vault=0x…&holder=0x…         → the vault state
+GET  /api/tx?op=balance&token=0x…&holder=0x…       → { balance, decimals, symbol }
+POST /api/tx  { action, … }                         → { to, data, value }
+```
+
+The `actions` are `deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`,
+`deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute` and
+`sweepDust`.
+
+That keeps one implementation of the ABI, and the tests check it: the
+end-to-end test below sends the calldata this endpoint builds.
+
+### The end-to-end test
+
+`tools/e2e-onchain.mjs` runs the whole thing against a Base fork — the browser
+signs with a real key, the wallet sends real transactions and the vault stores
+what it should:
+
+```bash
+anvil --fork-url $BASE_RPC_URL --port 8545 &
+node tools/e2e-onchain.mjs
+```
+
+It walks: connect → detect → sign the migration terms → submit them → approve
+and deposit → prepare the launch → sign the launch terms → submit them. The
+keeper is not part of it: that needs the real 0x API and the real executor.
+
 ### The fork test
 
 `test/ZeroExSwapExecutor.fork.t.sol` runs the whole flow against the real
