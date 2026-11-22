@@ -322,6 +322,7 @@ function renderTerms() {
 
   $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
   $('#sumMin').textContent = `${pct}% of supply`;
+  $('#collectTarget').textContent = `${pct}% of supply`;
   $('#sumShare').textContent = 'pro-rata by deposit';
 
   const deadline = $('#collectionDeadline').value;
