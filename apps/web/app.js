@@ -59,6 +59,7 @@ const state = {
   step: 1,
   saltSeed: randomSaltSeed(),
   signed: null,
+  imageFailed: false,
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -278,6 +279,7 @@ async function handleImage(file) {
     return;
   }
   showImage(URL.createObjectURL(file), file.name, file.size);
+  state.imageFailed = false;
   $('#uploadStatus').innerHTML = '<span class="spin">pinning to IPFS…</span>';
 
   try {
@@ -295,7 +297,11 @@ async function handleImage(file) {
     renderTerms();
     toast('Image pinned', 'ok');
   } catch (error) {
-    $('#uploadStatus').innerHTML = `<b>not pinned — ${error.message}</b>. The token can still launch without an image, or paste an existing IPFS URI below.`;
+    $('#uploadStatus').innerHTML = '<b>not pinned</b>';
+    state.imageFailed = true;
+    console.warn('[clankenized] image not pinned:', error.message);
+    toast('Image not pinned — the token can still launch without one', 'bad');
+    renderTerms();
   }
 }
 
@@ -342,9 +348,12 @@ function renderTerms() {
 
   $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
   const entries = metaEntries();
-  $('#metaNote').innerHTML = entries.length
+  const imageHint = state.imageFailed
+    ? ' The image could not be pinned — paste an existing IPFS URI in Advanced to attach one.'
+    : '';
+  $('#metaNote').innerHTML = (entries.length
     ? `Clanker stores this on-chain: <b>${entries.map((e) => e[0]).join(', ')}</b>. Only the image file is pinned to IPFS — everything else lives in the token contract.`
-    : `Clanker stores the name, symbol and tax on-chain. The image is optional — real v5 tokens on Base launch without one.`;
+    : `Clanken stores the name, symbol and tax on-chain. The image is optional — real v5 tokens on Base launch without one.`) + imageHint;
   $('#sumMin').textContent = `${pct}% of supply`;
   $('#collectTarget').textContent = `${pct}% of supply`;
   $('#sumShare').textContent = 'pro-rata by deposit';
