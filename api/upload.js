@@ -38,11 +38,13 @@ function decodeBase64(value) {
  */
 export function pinataJwt() {
   const ready = process.env.PINATA_JWT;
-  if (ready) return ready;
+  if (ready) return ready.trim();
 
-  const key = process.env.PINATA_API_KEY;
+  // a pasted secret often carries a newline or a space — the signature would
+  // not match and Pinata answers "signature is invalid"
+  const key = String(process.env.PINATA_API_KEY || '').trim();
   // Pinata calls it "Secret Key"; both names are accepted
-  const secret = process.env.PINATA_SECRET_KEY || process.env.PINATA_API_KEY_SECRET;
+  const secret = String(process.env.PINATA_SECRET_KEY || process.env.PINATA_API_KEY_SECRET || '').trim();
   if (!key || !secret) return null;
 
   const now = Math.floor(Date.now() / 1000);
