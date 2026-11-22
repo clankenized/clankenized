@@ -1,5 +1,6 @@
 import {
   wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
+  selectProvider,
 } from './wallet.js';
 import {
   signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, VAULT_ADDRESS, NATIVE_TOKEN,
@@ -782,11 +783,34 @@ function renderWallet() {
   const pop = $('#walletPop');
   const netPill = $('#netPill');
 
-  label.textContent = connected ? shortAddress() : 'Connect wallet';
-  dot.className = 'dot ' + (connected ? (isBase() ? 'ok' : 'warn') : 'idle');
+  label.textContent = connected ? shortAddress() : (wallet.available ? 'Connect wallet' : 'No wallet detected');
+  dot.className = 'dot ' + (connected ? (isBase() ? 'ok' : 'warn') : (wallet.available ? 'idle' : 'warn'));
+  $('#btnWallet').title = wallet.available
+    ? `Connect ${wallet.providerName || 'your wallet'}`
+    : 'No injected wallet found — install MetaMask, Rabby or Coinbase Wallet and reload this page';
 
   $('#popAddr').textContent = connected ? wallet.address : '—';
   $('#popNet').textContent = isBase() ? 'Base (8453)' : wallet.chainId ? `Chain ${wallet.chainId}` : 'Not connected';
+  const walletRow = $('#popWallet');
+  if (walletRow) walletRow.textContent = wallet.providerName || (wallet.available ? 'Browser wallet' : 'none detected');
+
+  // several wallets installed → let the user pick one
+  const list = $('#walletList');
+  if (list) {
+    const found = wallet.wallets || [];
+    if (found.length > 1) {
+      list.hidden = false;
+      list.innerHTML = found.map((w, i) => {
+        const active = w.provider === wallet.provider;
+        return `<button class="wallet-choice${active ? ' is-active' : ''}" data-wallet="${i}">`
+          + `${w.icon ? `<img src="${w.icon}" alt="" />` : ''}`
+          + `<span>${w.name}</span>${active ? '<b>active</b>' : ''}</button>`;
+      }).join('');
+    } else {
+      list.hidden = true;
+      list.innerHTML = '';
+    }
+  }
   $('#popNet').style.color = isBase() ? 'var(--accent)' : 'var(--warn)';
   $('#btnSwitch').hidden = connected && isBase();
   $('#btnDisconnect').hidden = !connected;
@@ -817,7 +841,8 @@ $('#btnWallet').addEventListener('click', async () => {
     toast('Wallet connected: ' + shortAddress(), 'ok');
     pop.hidden = false;
   } catch (error) {
-    toast(error.message || 'Could not connect the wallet', 'bad');
+    // the error is already reported by the wallet.onError listener
+    console.warn('[clankenized] connect failed', error);
   }
 });
 $('#btnGateConnect').addEventListener('click', async () => {
@@ -825,7 +850,7 @@ $('#btnGateConnect').addEventListener('click', async () => {
     await connectWallet();
     toast('Wallet connected', 'ok');
   } catch (error) {
-    toast(error.message || 'Could not connect the wallet', 'bad');
+    console.warn('[clankenized] connect failed', error);
   }
 });
 $('#btnSwitch').addEventListener('click', async () => {
@@ -833,7 +858,17 @@ $('#btnSwitch').addEventListener('click', async () => {
     await switchToBase();
     toast('Switched to Base', 'ok');
   } catch (error) {
-    toast(error.message || 'Could not switch network', 'bad');
+    console.warn('[clankenized] switch failed', error);
+  }
+});
+$('#walletList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-wallet]');
+  if (!btn) return;
+  try {
+    const name = await selectProvider(Number(btn.dataset.wallet));
+    if (name) toast('Switched to ' + name, 'ok');
+  } catch (error) {
+    console.warn('[clankenized] provider switch failed', error);
   }
 });
 $('#btnDisconnect').addEventListener('click', () => {
