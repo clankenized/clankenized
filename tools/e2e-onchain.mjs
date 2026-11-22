@@ -227,7 +227,14 @@ await ctx.addInitScript((account) => {
 const page = await ctx.newPage();
 const consoleErrors = [];
 const consoleAll = [];
-page.on('console', (m) => { consoleAll.push(`${m.type()}: ${m.text()}`); if (m.type() === 'error') consoleErrors.push(m.text()); });
+page.on('console', (m) => {
+  consoleAll.push(`${m.type()}: ${m.text()}`);
+  if (m.type() !== 'error') return;
+  // without a database the record cannot be stored — the browser logs the
+  // failed request, and the migration still runs on chain
+  if (!WITH_DB && /api\/migrations|Failed to load resource/.test(m.text())) return;
+  consoleErrors.push(m.text());
+});
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 page.on('response', async (r) => {
   if (r.status() >= 400) {
