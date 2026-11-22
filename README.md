@@ -122,7 +122,8 @@ EIP-712 typed data over the same domain (the vault address on Base):
 cannot change anything. See `docs/creator-terms.md`.
 
 The frontend already builds, signs and exports both payloads
-(`apps/web/terms.js`); the contract does not exist yet.
+(`apps/web/terms.js`); the vault and the factory are deployed on Base — see
+`packages/contracts/README.md`.
 
 ## Environment variables
 
@@ -133,6 +134,7 @@ The frontend already builds, signs and exports both payloads
 | `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the IPFS pinning (a JWT is minted from them per request, so they never expire) — `PINATA_API_KEY_SECRET` is accepted as well |
 | `PINATA_JWT` | an alternative to the two above — it expires after an hour |
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
+| `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0xBe6b0e07D0986c93470FADf44200ECC643FFb47C` |
 
 Nothing is pinned and no quote is fetched without them: the token launches
 without an image, and the creator can paste an existing `ipfs://` URI instead.

@@ -335,13 +335,33 @@ It found a real bug while it was being written: the executor had no
 
 ## Deploy
 
-The vault is not deployed yet. It needs:
+The factory and the executor are deployed on Base:
 
-1. the Clanker v5 factory address on Base;
-2. the swap executor — `ZeroExSwapExecutor`, deployed once and shared;
-3. our commission recipient;
-4. the 1% commission in basis points;
-5. the swap operator (the keeper that prepares the route).
+| contract | address |
+|---|---|
+| `VaultFactory` | `0xBe6b0e07D0986c93470FADf44200ECC643FFb47C` |
+| `ZeroExSwapExecutor` | `0xF38cC6EEc28E32eA0362f1A6eDAC288699a851e7` |
+
+Configuration they were deployed with:
+
+| argument | value |
+|---|---|
+| `clankerFactory_` | `0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0` |
+| `swapExecutor_` | `0xF38cC6EEc28E32eA0362f1A6eDAC288699a851e7` |
+| `commissionRecipient_` | `0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057` |
+| `commissionBps_` | `100` (1%) |
+| `swapOperator_` | `0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057` (the keeper) |
+
+Redeploy with the script — the private key is only ever read from the
+environment, never hardcoded and never printed:
+
+```bash
+CLANKENIZED_PK=0x… forge script script/Deploy.s.sol:Deploy \
+  --rpc-url "$BASE_RPC_URL" --broadcast --private-key "$CLANKENIZED_PK"
+```
+
+The backend needs `VAULT_FACTORY_ADDRESS` set to the factory address, so the
+frontend can resolve a migration id to its vault.
 
 **One vault per migration, deployed by the VaultFactory.** The vault *is* the
 migration: it holds the terms, the deposits, the launch and the distribution
