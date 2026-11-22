@@ -23,14 +23,15 @@ contract Deploy is Script {
     address constant ALLOWANCE_HOLDER = 0x0000000000001fF3684f28c67538d4D072C22734;
     /// @notice WETH on Base.
     address constant WETH = 0x4200000000000000000000000000000000000006;
-    /// @notice Where the vaults send our commission.
-    address constant COMMISSION_RECIPIENT = 0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057;
     /// @notice Our cut in basis points (100 = 1%).
     uint16 constant COMMISSION_BPS = 100;
 
     function run() external returns (ZeroExSwapExecutor swapExecutor, VaultFactory vaultFactory) {
-        uint256 deployerKey = vm.envUint("CLANKENIZED_PK");
+        // the key comes from the environment — never hardcoded, never printed
+        uint256 deployerKey = vm.envUint(vm.envOr("CLANKENIZED_PK", vm.envOr("KEEPER_PRIVATE_KEY", "")));
         address deployer = vm.addr(deployerKey);
+        // where the commission goes — the deployer by default
+        address commissionRecipient = vm.envOr("COMMISSION_RECIPIENT", deployer);
 
         vm.startBroadcast(deployerKey);
 
@@ -40,7 +41,7 @@ contract Deploy is Script {
         vaultFactory = new VaultFactory(
             CLANKER_FACTORY,
             address(swapExecutor),
-            COMMISSION_RECIPIENT,
+            commissionRecipient,
             COMMISSION_BPS,
             deployer
         );
