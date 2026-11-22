@@ -37,7 +37,7 @@ MigrationTerms(
   taxBps              uint16,     // 100..1000  (1%..10%)
   feeSlotRecipient    address,    // the old creator
   feeSlotAdmin        address,    // the old admin
-  saltSeed            bytes32,
+  creatorSalt         bytes32,     // the mined salt — the token address is derived from it
   quoteToken          address,    // 0x0 = native ETH
   antiSnipeEnabled    bool,       // false for migrations
   minSupplyBps        uint16,     // minimum share of the old supply, in basis points
@@ -104,16 +104,40 @@ Images are capped at 3 MB on the server and 2 MB in the browser.
 ### The salt
 
 The factory requires the token address to end in `cccc`
-(`InvalidTokenAddressSuffix`) and rejects a reused salt (`LaunchSaltUsed`). The
-final salt therefore has to be **mined** for a given creator and init code.
+(`InvalidTokenAddressSuffix`) and rejects a reused salt (`LaunchSaltUsed`), so
+the salt has to be **mined**: keep changing it until the derived CREATE2
+address ends in `cccc`. That is 16 bits of luck — roughly 65,000 attempts.
 
-The commitment stores a **`saltSeed`**, not the final salt. The vault derives
-the final salt from the seed deterministically (mine until the derived address
-ends in `cccc`) at execution time, so:
+**The Clanker SDK does the mining** (`mineTaxSalt()`, called automatically by
+`deploy()`), so nothing has to be hand-rolled. Two facts from the chain decide
+how we use it:
 
-- the creator pins the address without having to know the init code, and
-- the off-chain preflight can show the same address using the same algorithm
-  (`tools/dryrun-launch.mjs` already does the mining).
+- `launchTokenInitCodeHash(draft)` **does not depend on the salt** (measured:
+  same hash for a different `creatorSalt`), so mining is cheap — one factory
+  read plus a loop of two keccaks per attempt;
+- it **does depend on `tokenName` and `tokenSymbol`** (measured: different
+  hash), so **the salt can only be mined after the creator has finalised the
+  name and symbol**.
+
+That fixes the order of operations:
+
+```
+creator fills in the terms (name, symbol, tax, fee slot, window)
+   -> the terms are prepared off-chain
+   -> mineTaxSalt() runs, producing (creatorSalt, predicted token address)
+   -> the creator signs the commitment including that creatorSalt
+   -> the vault stores it and refuses to launch with a different salt
+```
+
+Two more details that are easy to get wrong:
+
+- the salt scope includes the creator address (`keccak256(creator, nonce)`),
+  so mining must use **the vault's address** as the creator, not an EOA —
+  otherwise the predicted address is not the address that gets deployed;
+- if the salt is **not** in the commitment, the executor can mine a different
+  one at execution time, the token lands at an address nobody announced, and a
+  retry after a `SEND_UNCERTAIN` deploys a *second* token. Pinning the salt in
+  the commitment removes both problems.
 
 ## 3. Lifecycle
 

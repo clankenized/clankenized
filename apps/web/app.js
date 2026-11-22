@@ -2,7 +2,7 @@ import {
   wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, randomSaltSeed, VAULT_ADDRESS, NATIVE_TOKEN,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, randomCreatorSalt, VAULT_ADDRESS, NATIVE_TOKEN,
 } from './terms.js';
 
 /* Clankenized — frontend prototype.
@@ -57,7 +57,7 @@ const state = {
   tax: 1.5,
   gross: 0.1,
   step: 1,
-  saltSeed: randomSaltSeed(),
+  creatorSalt: randomCreatorSalt(),   // replaced by the mined salt from the preflight
   signed: null,
   imageFailed: false,
 };
@@ -327,7 +327,7 @@ function termsMessage() {
     taxBps: String(Math.round(state.tax * 100)),
     feeSlotRecipient: state.token.creator || NATIVE_TOKEN,
     feeSlotAdmin: state.token.admin || NATIVE_TOKEN,
-    saltSeed: state.saltSeed,
+    creatorSalt: state.creatorSalt,
     quoteToken: NATIVE_TOKEN,
     antiSnipeEnabled: false,
     minSupplyBps: String(Math.round(Number($('#minSupplyPct').value || 0) * 100)),
@@ -346,6 +346,7 @@ function renderTerms() {
   const decimals = state.token.decimals ?? 18;
   const shown = Number(minTokens) / 10 ** decimals;
 
+  $('#metaSalt').value = state.creatorSalt;
   $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
   const entries = metaEntries();
   const imageHint = state.imageFailed

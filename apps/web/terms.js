@@ -25,7 +25,7 @@ export const TERM_TYPES = {
     { name: 'taxBps', type: 'uint16' },
     { name: 'feeSlotRecipient', type: 'address' },
     { name: 'feeSlotAdmin', type: 'address' },
-    { name: 'saltSeed', type: 'bytes32' },
+    { name: 'creatorSalt', type: 'bytes32' },
     { name: 'quoteToken', type: 'address' },
     { name: 'antiSnipeEnabled', type: 'bool' },
     { name: 'minSupplyBps', type: 'uint16' },
@@ -76,7 +76,7 @@ export function formatUtc(dateInput) {
   return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} UTC`;
 }
 
-export function randomSaltSeed() {
+export function randomCreatorSalt() {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return '0x' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');

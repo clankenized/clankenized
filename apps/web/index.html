@@ -176,6 +176,9 @@
               <summary>Advanced</summary>
               <label class="field-label mt" for="metaImageUri">Image URI</label>
               <input class="input mono" id="metaImageUri" placeholder="ipfs://… — filled in by the upload" />
+              <label class="field-label mt" for="metaSalt">Creator salt</label>
+              <input class="input mono" id="metaSalt" placeholder="mined by the preflight" readonly />
+              <p class="hint">Mined off-chain so the token address ends in <code class="mono">cccc</code>. The preflight fills it in before the creator signs.</p>
               <label class="field-label mt" for="metaURI">Metadata JSON URI (tokenContractURI)</label>
               <input class="input mono" id="metaURI" placeholder="ipfs://… — generated and pinned for you" />
             </details>
