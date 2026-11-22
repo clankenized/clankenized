@@ -259,10 +259,12 @@
 
         <div class="card">
           <div class="card-title">Recent opt-ins</div>
-          <table class="table">
-            <thead><tr><th>Holder</th><th>Tokens</th><th>Value @ pool</th><th>Status</th></tr></thead>
-            <tbody id="holderRows"></tbody>
-          </table>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>Holder</th><th>Tokens</th><th>Value @ pool</th><th>Status</th></tr></thead>
+              <tbody id="holderRows"></tbody>
+            </table>
+          </div>
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnToStep5">Execute migration</button></div>
         </div>
       </section>
@@ -314,10 +316,12 @@
           <div class="card">
             <div class="card-title">Holder view</div>
             <p class="note">Holders claim their share of the new token. The old token keeps trading on its own pool until holders migrate out.</p>
-            <table class="table">
-              <thead><tr><th>Holder</th><th>Old tokens</th><th>New tokens</th><th></th></tr></thead>
-              <tbody id="claimRows"></tbody>
-            </table>
+            <div class="table-wrap">
+              <table class="table">
+                <thead><tr><th>Holder</th><th>Old tokens</th><th>New tokens</th><th></th></tr></thead>
+                <tbody id="claimRows"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>

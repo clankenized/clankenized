@@ -62,8 +62,13 @@ function goStep(n) {
   state.step = n;
   $$('.panel').forEach((p) => p.classList.toggle('is-active', +p.dataset.panel === n));
   $$('.step').forEach((s) => {
-    s.classList.toggle('is-active', +s.dataset.step === n);
+    const active = +s.dataset.step === n;
+    s.classList.toggle('is-active', active);
     s.classList.toggle('is-done', +s.dataset.step < n);
+    // keep the active step visible in the horizontal rail (mobile)
+    if (active && s.parentElement.scrollWidth > s.parentElement.clientWidth) {
+      s.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -350,7 +355,7 @@ function renderWallet() {
   if (connected) {
     netPill.hidden = false;
     $('#netLabel').textContent = isBase() ? 'Base' : `Chain ${wallet.chainId}`;
-    netPill.classList.toggle('wrong', !isBase());
+    netPill.classList.toggle('wrong', connected && !isBase());
   } else {
     netPill.hidden = true;
   }
