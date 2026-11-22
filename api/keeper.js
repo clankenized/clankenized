@@ -62,6 +62,26 @@ export default async function handler(req, res) {
   }
 
   const vault = String(req.body?.vault || '').trim();
+
+  // a quote on its own — handy to check the 0x key without a migration
+  if (req.body?.quote) {
+    if (!ZEROX_KEY) {
+      res.status(501).json({ error: 'no 0x API key', hint: 'set ZEROX_API_KEY in the environment' });
+      return;
+    }
+    try {
+      const quote = await fetchQuote({
+        sellToken: String(req.body.quote.sellToken || ''),
+        sellAmount: BigInt(req.body.quote.sellAmount || 0),
+        taker: String(req.body.quote.taker || ''),
+      });
+      res.status(200).json({ quote });
+    } catch (error) {
+      res.status(error?.status || 502).json({ error: String(error.shortMessage || error.message || error), detail: error?.detail });
+    }
+    return;
+  }
+
   if (!isAddress(vault)) {
     res.status(400).json({ error: 'vault must be an address' });
     return;
