@@ -99,8 +99,15 @@
               <div class="kv"><span>Pool liquidity</span><b id="srcLiq">$41,820</b></div>
               <div class="kv"><span>24h volume</span><b id="srcVol">$9,140</b></div>
               <div class="kv"><span>Holders</span><b id="srcHolders">1,284</b></div>
-              <div class="kv"><span>Old creator</span><b class="mono" id="srcCreator">0xCE20…eA9d</b></div>
-              <div class="kv"><span>Old admin</span><b class="mono" id="srcAdmin">0xCE20…eA9d</b></div>
+              <div class="kv kv-input">
+                <span>Old creator</span>
+                <input class="input input-inline mono" id="srcCreator" value="0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d" spellcheck="false" />
+              </div>
+              <div class="kv kv-input">
+                <span>Old admin</span>
+                <input class="input input-inline mono" id="srcAdmin" value="0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d" spellcheck="false" />
+              </div>
+              <p class="hint" id="creatorHint">Detected on chain — the creator signs the terms, the admin can later re-point the fee slot.</p>
             </div>
           </div>
 
@@ -125,10 +132,25 @@
       <section class="panel" data-panel="2">
         <div class="panel-head">
           <h1>Terms</h1>
-          <p class="lede">The old creator sets the tax rate of the migrated token. We take 1% of the prebuy as our commission and pay the launch gas ourselves. The token's own trading fee goes to the old creator and stays under their admin.</p>
+          <p class="lede">Everything on this page is set by the old creator and locked by their signature: the new token's metadata, the tax rate, the fee slot, the minimum amount that has to be collected and the deadline. We take 1% of the prebuy as our commission and pay the launch gas ourselves. The token's own trading fee goes to the old creator and stays under their admin.</p>
         </div>
 
         <div class="grid-2">
+          <div class="card">
+            <div class="card-title">New token <span class="chip">set by creator</span></div>
+            <label class="field-label" for="metaName">Name</label>
+            <input class="input" id="metaName" value="Fee Intel" maxlength="32" />
+            <label class="field-label mt" for="metaSymbol">Symbol</label>
+            <input class="input mono" id="metaSymbol" value="FEEINTEL" maxlength="12" />
+            <label class="field-label mt" for="metaURI">Contract URI</label>
+            <input class="input mono" id="metaURI" value="ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi" />
+            <label class="field-label mt">Extra metadata</label>
+            <div class="meta-rows" id="metaRows"></div>
+            <button class="linkish" id="btnAddMeta">+ add a key</button>
+            <label class="check mt"><input type="checkbox" id="metaEditable" /><span>Metadata stays editable after launch</span></label>
+            <p class="note">The contract URI points at the metadata JSON. Extra keys land in <code class="mono">extraMetadata</code> — image, description, twitter, telegram.</p>
+          </div>
+
           <div class="card">
             <div class="card-title">Tax rate <span class="chip">set by creator</span></div>
             <div class="tax-readout">
@@ -168,10 +190,26 @@
               <span class="badge">reward admin</span>
             </div>
             <div class="card-foot">
-              <button class="linkish" id="btnCopyRequest">Copy signed request (EIP-712)</button>
-              <span class="hint">The creator signs it, so the tax rate and fee slot cannot be changed after approval.</span>
+              <span class="hint">The creator signs the terms, so the tax rate and the fee slot cannot be changed after approval.</span>
             </div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Collection window <span class="chip">set by creator</span></div>
+          <label class="field-label" for="minCollected">Minimum collected before the migration can run</label>
+          <div class="input-row">
+            <input class="input mono" id="minCollected" type="number" min="0" step="0.01" value="0.25" />
+            <span class="suffix">ETH</span>
+          </div>
+          <label class="field-label mt" for="collectionDeadline">Deadline</label>
+          <input class="input" id="collectionDeadline" type="datetime-local" />
+          <label class="field-label mt" for="maxPrebuy">Maximum prebuy</label>
+          <div class="input-row">
+            <input class="input mono" id="maxPrebuy" type="number" min="0" step="0.01" value="1" />
+            <span class="suffix">ETH</span>
+          </div>
+          <p class="note" id="windowNote"></p>
         </div>
 
         <div class="card">
@@ -183,6 +221,18 @@
             <div class="kv"><span>Creator rights</span><b>held by the vault, transferable to the creator</b></div>
           </div>
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnToStep3">Run preflight simulation</button></div>
+        </div>
+
+        <div class="card" id="signCard">
+          <div class="card-title">Creator signature</div>
+          <p class="note">The old creator signs these terms with their own wallet. The signature is what the vault stores — after that anybody can trigger the migration, but the terms themselves can never be changed.</p>
+          <div class="sign-status" id="signStatus"></div>
+          <div class="card-foot">
+            <button class="btn btn-primary" id="btnSignTerms">Sign terms</button>
+            <button class="btn btn-ghost" id="btnCopyRequest" disabled>Copy signed request</button>
+            <span class="hint" id="copyHint"></span>
+          </div>
+          <pre class="signed-preview" id="signedPreview" hidden></pre>
         </div>
       </section>
 
@@ -347,6 +397,9 @@
           <div class="kv"><span>Commission</span><b>1%</b></div>
           <div class="kv"><span>Prebuy</span><b id="sumPrebuy">0.0990 ETH</b></div>
           <div class="kv"><span>New token</span><b class="mono" id="sumNew">—</b></div>
+          <div class="kv"><span>Name / symbol</span><b id="sumMeta">—</b></div>
+          <div class="kv"><span>Min collected</span><b id="sumMin">—</b></div>
+          <div class="kv"><span>Deadline</span><b id="sumDeadline">—</b></div>
           <div class="kv"><span>Wallet</span><b class="mono" id="sumWallet">not connected</b></div>
         </div>
         <div class="summary-note" id="sumNote">Run the preflight to see the simulated result.</div>

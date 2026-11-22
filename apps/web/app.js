@@ -1,6 +1,9 @@
 import {
   wallet, connectWallet, switchToBase, disconnectWallet, restoreWallet, watchWallet, isBase, shortAddress,
 } from './wallet.js';
+import {
+  signTerms, buildTypedData, ethToWei, toUnix, randomSaltSeed, VAULT_ADDRESS, NATIVE_TOKEN,
+} from './terms.js';
 
 /* Clankenized — frontend prototype.
  * Numbers come from real eth_call simulations against Clanker v5 on Base
@@ -17,11 +20,13 @@ const TOKENS = {
     name: 'Fee Intel', symbol: 'FEEINTEL', logo: 'FI', version: 'Clanker v4', versionClass: 'badge-warn',
     launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'WETH', liq: 41820, vol: 9140, holders: 1284,
     creator: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d', admin: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d',
+    addr: '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc',
   },
   '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc': {
     name: 'Ufo', symbol: 'UFO', logo: 'U', version: 'Clanker v4', versionClass: 'badge-warn',
     launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'ETH', liq: 4000, vol: 0, holders: 12,
     creator: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf', admin: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf',
+    addr: '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc',
   },
 };
 const DEMO = '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc';
@@ -55,7 +60,18 @@ function keepPct(gross, taxPct) {
   return Math.max(0, Math.min(100, keep * ((1 - 0.01) / (1 - taxPct / 100))));
 }
 
-const state = { token: TOKENS[DEMO.toLowerCase()], tax: 1.5, gross: 0.1, step: 1 };
+const state = {
+  token: { ...TOKENS[DEMO.toLowerCase()] },
+  tax: 1.5,
+  gross: 0.1,
+  step: 1,
+  saltSeed: randomSaltSeed(),
+  signed: null,
+  meta: [
+    { k: 'image', v: '' },
+    { k: 'description', v: '' },
+  ],
+};
 
 /* ── step navigation ───────────────────────────────────────────────── */
 function goStep(n) {
@@ -91,8 +107,16 @@ function renderDetected(t, meta) {
   $('#srcLiq').textContent = t.liq;
   $('#srcVol').textContent = t.vol;
   $('#srcHolders').textContent = t.holders;
-  $('#srcCreator').textContent = t.creator;
-  $('#srcAdmin').textContent = t.admin;
+  const locked = String(t.version || '').startsWith('Clanker');
+  const creatorEl = $('#srcCreator');
+  const adminEl = $('#srcAdmin');
+  creatorEl.value = t.creator && t.creator !== 'not found' && t.creator !== '—' ? t.creator : '';
+  adminEl.value = t.admin && t.admin !== 'not found' && t.admin !== '—' ? t.admin : '';
+  creatorEl.readOnly = locked;
+  adminEl.readOnly = locked;
+  $('#creatorHint').textContent = locked
+    ? 'Read from the chain — the creator signs the terms, the admin can later re-point the fee slot.'
+    : 'Not readable on chain for this launchpad — type the creator and admin addresses manually. The creator is the one who signs the terms.';
   $('#srcVersion').textContent = t.version;
   $('#srcVersion').className = 'badge ' + (t.versionClass || '');
   $('#sumLogo').textContent = t.logo;
@@ -138,7 +162,9 @@ async function detect() {
   }
   const demo = mockToken(raw);
   if (demo) {
+    state.token = { ...demo, addr: raw };
     renderDetected(demo, { state: 'demo data', live: false, status: 'Demo token — same numbers the rest of the prototype uses.' });
+    syncCreatorAdmin();
     return;
   }
   btn.disabled = true;
@@ -159,8 +185,8 @@ async function detect() {
       liq: d.pool ? '$' + fmt(d.pool.liquidityUsd, 0) : '—',
       vol: d.pool ? '$' + fmt(d.pool.volume24h, 0) : '—',
       holders: '—',
-      creator: d.creator ? short(d.creator) : 'not found',
-      admin: d.admin ? short(d.admin) : 'not found',
+      creator: d.creator || 'not found',
+      admin: d.admin || 'not found',
       version,
       versionClass: d.clankerVersion ? 'badge-ok' : 'badge-warn',
       checks: [
@@ -174,6 +200,8 @@ async function detect() {
           : { info: true, label: 'External token — the old creator and admin have to be entered by hand' },
       ],
     }, { state: 'live data', live: true, status: 'Read live from Base mainnet.' });
+    state.token.addr = raw;
+    syncCreatorAdmin();
   } catch (e) {
     $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';
     renderDetected({
@@ -187,6 +215,15 @@ async function detect() {
     btn.textContent = 'Detect';
   }
 }
+
+function syncCreatorAdmin() {
+  state.token.creator = $('#srcCreator').value.trim();
+  state.token.admin = $('#srcAdmin').value.trim();
+  state.signed = null;
+  renderTerms();
+}
+$('#srcCreator').addEventListener('input', syncCreatorAdmin);
+$('#srcAdmin').addEventListener('input', syncCreatorAdmin);
 
 $('#btnDetect').addEventListener('click', () => detect());
 $('#btnDemo').addEventListener('click', () => { $('#tokenInput').value = DEMO; detect(); });
@@ -205,6 +242,153 @@ function renderTax() {
     <div class="seg seg-creator" style="width:${(creator / t) * 100}%">creator</div>`;
 }
 $('#taxRange').addEventListener('input', (e) => { state.tax = +e.target.value; renderTax(); renderPreflight(); });
+
+
+/* ── creator terms ───────────────────────────────────────────────────── */
+const defaultDeadline = () => {
+  const d = new Date(Date.now() + 14 * 864e5);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+$('#collectionDeadline').value = defaultDeadline();
+
+function renderMetaRows() {
+  $('#metaRows').innerHTML = state.meta.map((m, i) => `
+    <div class="meta-row">
+      <input class="input input-sm" placeholder="key" value="${(m.k || '').replace(/"/g, '&quot;')}" data-i="${i}" data-f="k" />
+      <input class="input input-sm mono" placeholder="value" value="${(m.v || '').replace(/"/g, '&quot;')}" data-i="${i}" data-f="v" />
+      <button class="icon-btn" data-del="${i}" title="remove">✕</button>
+    </div>`).join('');
+}
+$('#btnAddMeta').addEventListener('click', () => { state.meta.push({ k: '', v: '' }); renderMetaRows(); });
+$('#metaRows').addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.i === undefined) return;
+  state.meta[+el.dataset.i][el.dataset.f] = el.value;
+});
+$('#metaRows').addEventListener('click', (e) => {
+  const del = e.target.closest('[data-del]');
+  if (!del) return;
+  state.meta.splice(+del.dataset.del, 1);
+  renderMetaRows();
+});
+
+function termsMessage() {
+  const keys = [];
+  const values = [];
+  for (const m of state.meta) {
+    if (!m.k) continue;
+    keys.push(m.k);
+    values.push(m.v || '');
+  }
+  return {
+    oldToken: state.token.addr || NATIVE_TOKEN,
+    tokenName: $('#metaName').value.trim(),
+    tokenSymbol: $('#metaSymbol').value.trim(),
+    tokenContractURI: $('#metaURI').value.trim(),
+    metadataEditable: $('#metaEditable').checked,
+    metadataKeys: keys,
+    metadataValues: values,
+    taxBps: String(Math.round(state.tax * 100)),
+    feeSlotRecipient: state.token.creator || NATIVE_TOKEN,
+    feeSlotAdmin: state.token.admin || NATIVE_TOKEN,
+    saltSeed: state.saltSeed,
+    quoteToken: NATIVE_TOKEN,
+    antiSnipeEnabled: false,
+    minCollected: ethToWei($('#minCollected').value),
+    maxPrebuy: ethToWei($('#maxPrebuy').value),
+    collectionDeadline: toUnix($('#collectionDeadline').value),
+  };
+}
+
+function renderTerms() {
+  // fee slot mirrors the creator / admin entered in step 1
+  $('#slotRecipient').textContent = short(state.token.creator) || '—';
+  $('#slotAdmin').textContent = short(state.token.admin) || '—';
+
+  const min = Number($('#minCollected').value || 0);
+  const max = Number($('#maxPrebuy').value || 0);
+  const deadline = $('#collectionDeadline').value;
+  const dl = deadline ? new Date(deadline) : null;
+
+  $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
+  $('#sumMin').textContent = min.toFixed(4) + ' ETH';
+  $('#sumDeadline').textContent = dl && !isNaN(dl) ? dl.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+
+  const warn = [];
+  if (max < min) warn.push('the maximum prebuy is below the minimum collected');
+  if (dl && !isNaN(dl) && dl.getTime() < Date.now()) warn.push('the deadline is in the past');
+  $('#windowNote').innerHTML =
+    `The migration can only run once at least <b>${min.toFixed(4)} ETH</b> is collected and before the deadline. ` +
+    `If the deadline passes without the minimum, every holder can pull their tokens back — nothing is swapped before that point, so the refund is the full deposited amount.` +
+    (warn.length ? ` <b style="color:var(--warn)">${warn.join(' · ')}</b>` : '');
+
+  renderSignStatus();
+}
+
+function renderSignStatus() {
+  const el = $('#signStatus');
+  const creator = state.token.creator;
+  const btn = $('#btnSignTerms');
+  const copy = $('#btnCopyRequest');
+  if (!creator) {
+    el.innerHTML = '<span class="check bad"><span>✕</span></span> The old creator address is unknown — enter it in step 1.';
+    btn.disabled = true;
+  } else if (!wallet.address) {
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${short(creator)}</b>) to sign these terms.`;
+    btn.disabled = true;
+  } else if (wallet.address.toLowerCase() !== creator.toLowerCase()) {
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${short(wallet.address)}</b>) is not the old creator (<b class="mono">${short(creator)}</b>). Only the creator can sign.`;
+    btn.disabled = true;
+  } else {
+    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${short(creator)}</b>) — ready to sign.`;
+    btn.disabled = false;
+  }
+  if (!state.signed) {
+    copy.disabled = true;
+    $('#signedPreview').hidden = true;
+    $('#copyHint').textContent = '';
+  } else {
+    copy.disabled = false;
+    $('#copyHint').textContent = 'Signed by ' + short(state.signed.signer);
+    $('#signedPreview').hidden = false;
+    $('#signedPreview').textContent = JSON.stringify(state.signed, null, 2);
+  }
+}
+
+$('#btnSignTerms').addEventListener('click', async () => {
+  const creator = state.token.creator;
+  if (!creator || !wallet.address) return;
+  try {
+    const message = termsMessage();
+    state.signed = await signTerms(message, wallet.address);
+    renderTerms();
+    toast('Terms signed by ' + short(creator), 'ok');
+  } catch (error) {
+    toast(error.message || 'Signing was rejected', 'bad');
+  }
+});
+
+$('#btnCopyRequest').addEventListener('click', async () => {
+  if (!state.signed) return;
+  const text = JSON.stringify(state.signed, null, 2);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Signed request copied — send it to the vault', 'ok');
+  } catch {
+    $('#signedPreview').hidden = false;
+    toast('Clipboard blocked — the request is shown below, copy it manually', 'bad');
+  }
+});
+
+renderMetaRows();
+renderTerms();
+
+['#metaName', '#metaSymbol', '#metaURI', '#minCollected', '#maxPrebuy', '#collectionDeadline', '#metaEditable']
+  .forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener('input', () => { state.signed = null; renderTerms(); });
+  });
 
 /* ── preflight ─────────────────────────────────────────────────────── */
 function renderPreflight() {
@@ -408,6 +592,7 @@ document.addEventListener('click', (e) => {
 });
 
 wallet.onChange.push(renderWallet);
+wallet.onChange.push(() => { if (typeof renderTerms === 'function') renderTerms(); });
 wallet.onError.push((e) => toast(e.message || 'Wallet error', 'bad'));
 watchWallet();
 renderWallet();

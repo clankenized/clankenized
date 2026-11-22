@@ -67,7 +67,7 @@ Set `BASE_RPC_URL` to a keyed RPC before going live; the public endpoint rate-li
 | `api/inspect.js` | serverless endpoint: reads a Base token live (metadata, pool, Clanker fee slots) |
 | `packages/contracts/` | verified Clanker v5 ABIs + Base address registry + policy notes |
 | `tools/dryrun-launch.mjs` | `eth_call` simulation of a full launch — no gas spent |
-| `docs/` | flow notes and the measured prebuy impact curve |
+| `docs/` | flow notes, the measured prebuy impact curve and the creator-terms spec |
 
 ## Local development
 
@@ -102,6 +102,17 @@ Env: `CALLER`, `OLD_CREATOR`, `OLD_ADMIN`, `OUR_REV`, `TAX_BPS`, `CREATOR_SHARE`
 | 0.5 | 0.005 | 0.495 | 165,549,300 | +21.05% | 82.6% |
 | 1 | 0.01 | 0.99 | 284,070,867 | +41.09% | 70.9% |
 | 4 | 0.04 | 3.96 | 613,473,566 (61% of supply) | +161% | 38.3% |
+
+## The creator's terms
+
+Everything the old creator controls — the new token's metadata, the tax rate,
+the fee slot, the minimum collected amount and the deadline — is hashed into one
+EIP-712 struct and signed with the creator's own wallet. The signature is what
+the vault stores: after that anybody can trigger the migration, but the terms
+can never be changed. See `docs/creator-terms.md`.
+
+The frontend already builds, signs and exports that payload
+(`apps/web/terms.js`); the contract does not exist yet.
 
 ## Status
 
