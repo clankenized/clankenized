@@ -10,10 +10,28 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import handler from '../api/inspect.js';
+import inspectHandler from '../api/inspect.js';
+import uploadHandler from '../api/upload.js';
+
+const API_ROUTES = {
+  '/api/inspect': inspectHandler,
+  '/api/upload': uploadHandler,
+};
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');
 const PORT = process.env.PORT || 8899;
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      try { resolve(raw ? JSON.parse(raw) : {}); } catch { resolve({}); }
+    });
+    req.on('error', reject);
+  });
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -29,7 +47,8 @@ http
   .createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
 
-    if (url.pathname.startsWith('/api/')) {
+    const apiHandler = API_ROUTES[url.pathname];
+    if (apiHandler) {
       res.setHeader = res.setHeader.bind(res);
       res.status = (code) => {
         res.statusCode = code;
@@ -41,7 +60,8 @@ http
         return res;
       };
       try {
-        await handler({ query: Object.fromEntries(url.searchParams), method: req.method }, res);
+        const body = req.method === 'POST' ? await readBody(req) : undefined;
+        await apiHandler({ query: Object.fromEntries(url.searchParams), method: req.method, body }, res);
       } catch (error) {
         res.statusCode = 500;
         res.end(JSON.stringify({ error: String(error.message) }));

@@ -138,17 +138,50 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-title">New token <span class="chip">set by creator</span></div>
-            <label class="field-label" for="metaName">Name</label>
+
+            <div class="upload" id="uploadZone" tabindex="0" role="button" aria-label="token image">
+              <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+              <img class="upload-preview" id="imagePreview" alt="" hidden />
+              <div class="upload-empty" id="uploadEmpty">
+                <span class="upload-icon">↑</span>
+                <b>Drop the token image here</b>
+                <span>or click to choose a PNG, JPG, WEBP or GIF — max 2 MB</span>
+              </div>
+              <div class="upload-meta" id="uploadMeta" hidden>
+                <span class="mono" id="uploadName">—</span>
+                <span id="uploadStatus"></span>
+              </div>
+            </div>
+
+            <label class="field-label mt" for="metaName">Name</label>
             <input class="input" id="metaName" value="Fee Intel" maxlength="32" />
+
             <label class="field-label mt" for="metaSymbol">Symbol</label>
             <input class="input mono" id="metaSymbol" value="FEEINTEL" maxlength="12" />
-            <label class="field-label mt" for="metaURI">Contract URI</label>
-            <input class="input mono" id="metaURI" value="ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi" />
-            <label class="field-label mt">Extra metadata</label>
-            <div class="meta-rows" id="metaRows"></div>
-            <button class="linkish" id="btnAddMeta">+ add a key</button>
+
+            <label class="field-label mt" for="metaDescription">Description</label>
+            <textarea class="input" id="metaDescription" rows="2" placeholder="One line about the token"></textarea>
+
+            <details class="fold">
+              <summary>Socials (optional)</summary>
+              <label class="field-label mt" for="metaTwitter">X / Twitter</label>
+              <input class="input mono" id="metaTwitter" placeholder="https://x.com/…" />
+              <label class="field-label mt" for="metaTelegram">Telegram</label>
+              <input class="input mono" id="metaTelegram" placeholder="https://t.me/…" />
+              <label class="field-label mt" for="metaWebsite">Website</label>
+              <input class="input mono" id="metaWebsite" placeholder="https://…" />
+            </details>
+
+            <details class="fold">
+              <summary>Advanced</summary>
+              <label class="field-label mt" for="metaImageUri">Image URI</label>
+              <input class="input mono" id="metaImageUri" placeholder="ipfs://… — filled in by the upload" />
+              <label class="field-label mt" for="metaURI">Metadata JSON URI (tokenContractURI)</label>
+              <input class="input mono" id="metaURI" placeholder="ipfs://… — generated and pinned for you" />
+            </details>
+
             <label class="check mt"><input type="checkbox" id="metaEditable" /><span>Metadata stays editable after launch</span></label>
-            <p class="note">The contract URI points at the metadata JSON. Extra keys land in <code class="mono">extraMetadata</code> — image, description, twitter, telegram.</p>
+            <p class="note" id="metaNote">The image is pinned to IPFS and the metadata JSON is generated for you — the same shape Clanker reads.</p>
           </div>
 
           <div class="card">

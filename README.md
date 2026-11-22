@@ -64,7 +64,8 @@ Set `BASE_RPC_URL` to a keyed RPC before going live; the public endpoint rate-li
 | path | what |
 |---|---|
 | `apps/web/` | frontend (static, no build step) |
-| `api/inspect.js` | serverless endpoint: reads a Base token live (metadata, pool, Clanker fee slots) |
+| `api/inspect.js` | serverless endpoint: reads a Base token live (metadata, supply, pool, Clanker fee slots) |
+| `api/upload.js` | serverless endpoint: pins the token image to IPFS (Pinata or a self-hosted node) |
 | `packages/contracts/` | verified Clanker v5 ABIs + Base address registry + policy notes |
 | `tools/dryrun-launch.mjs` | `eth_call` simulation of a full launch — no gas spent |
 | `docs/` | flow notes, the measured prebuy impact curve and the creator-terms spec |

@@ -48,11 +48,51 @@ MigrationTerms(
 Field order is part of the typehash — `apps/web/terms.js` is the reference
 implementation and must not be reordered.
 
+### Metadata is passed by value, not stored by us
+
+Clanker's v5 launch takes the metadata **as call arguments** and stores it in
+the token contract itself:
+
+| what | where it ends up | stored where |
+|---|---|---|
+| `tokenName`, `tokenSymbol` | `LaunchParams` | on-chain, in the token contract |
+| `metadataKeys[]` / `metadataValues[]` | `LaunchParams` | on-chain, `extraMetadata(key, value)` |
+| `tokenContractURI` | `LaunchParams` | on-chain, a plain string — **often empty** |
+
+Checked on Base: 12 of 12 live v5 tokens have an **empty `contractURI()`** and
+**no `extraMetadata("image")` key**. A v5 token is perfectly valid with just a
+name and a symbol — the image and the metadata JSON are optional.
+
+So the only thing that has to exist outside the chain is the **image file**,
+because bytes cannot be stored on-chain. Everything else is handed to Clanker
+as-is and lands in the token contract.
+
+**Why we launch the token ourselves instead of going through Clanker's UI:**
+the caller of `createLaunchAndBuy` becomes the token's **creator** — it holds
+the creator rights and the creator fee slot. Clanker's own launch flow pins the
+image to *their* Pinata account and creates the token with *their* service
+account as creator. We need the **vault** to be the creator, because the vault
+has to hold the creator rights until it hands them to the old creator, and the
+fee slot has to point at the old creator with the old admin as the slot admin.
+Delegating the launch would put the old creator's fee slot out of reach.
+
+**Pinning the image.** `POST /api/upload` (no dependencies):
+
+- `PINATA_JWT` set → pins through Pinata and returns `ipfs://<cid>`;
+- `IPFS_API_URL` set → pins through a self-hosted node (`/api/v0/add?pin=true`);
+- neither → answers 501 and the UI keeps the local preview and asks for an
+  existing URI. The token then simply launches **without** an image, exactly
+  like the real v5 tokens on Base.
+
+The body is JSON with a base64 payload rather than multipart: the function has
+no dependencies and a Vercel Node function does not parse multipart for you.
+Images are capped at 3 MB on the server and 2 MB in the browser.
+
 ### Where each field ends up
 
 | field | goes into |
 |---|---|
-| `tokenName`, `tokenSymbol`, `tokenContractURI`, `metadataEditable`, `metadataKeys`, `metadataValues` | `LaunchParams` |
+| `tokenName`, `tokenSymbol`, `tokenContractURI`, `metadataEditable`, `metadataKeys`, `metadataValues` | `LaunchParams` — stored on-chain by the token contract |
 | `taxBps` | `LaunchParams.taxConfiguration` (buy = sell = taxBps, clamped by the factory to 1–10%) |
 | `feeSlotRecipient`, `feeSlotAdmin` | `LaunchParams.feeSlots[0]` — `relativeWeightBps = 10000`, `isCreator = false` |
 | `saltSeed` | mined into `LaunchParams.creatorSalt` (see below) |

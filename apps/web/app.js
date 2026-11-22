@@ -73,10 +73,6 @@ const state = {
   step: 1,
   saltSeed: randomSaltSeed(),
   signed: null,
-  meta: [
-    { k: 'image', v: '' },
-    { k: 'description', v: '' },
-  ],
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -261,35 +257,95 @@ const defaultDeadline = () => {
 };
 $('#collectionDeadline').value = defaultDeadline();
 
-function renderMetaRows() {
-  $('#metaRows').innerHTML = state.meta.map((m, i) => `
-    <div class="meta-row">
-      <input class="input input-sm" placeholder="key" value="${(m.k || '').replace(/"/g, '&quot;')}" data-i="${i}" data-f="k" />
-      <input class="input input-sm mono" placeholder="value" value="${(m.v || '').replace(/"/g, '&quot;')}" data-i="${i}" data-f="v" />
-      <button class="icon-btn" data-del="${i}" title="remove">✕</button>
-    </div>`).join('');
+/* The metadata is handed to Clanker by value — it is stored on-chain by the
+ * token contract itself (name, symbol, extraMetadata). The only thing that
+ * has to live somewhere else is the image file, because bytes cannot go on
+ * chain. Everything else is optional: real v5 tokens on Base launch with an
+ * empty contractURI and no image at all.
+ */
+const META_FIELDS = [
+  { key: 'description', sel: '#metaDescription' },
+  { key: 'twitter', sel: '#metaTwitter' },
+  { key: 'telegram', sel: '#metaTelegram' },
+  { key: 'website', sel: '#metaWebsite' },
+];
+
+function metaEntries() {
+  const entries = [];
+  const image = $('#metaImageUri').value.trim();
+  if (image) entries.push(['image', image]);
+  for (const f of META_FIELDS) {
+    const value = $(f.sel).value.trim();
+    if (value) entries.push([f.key, value]);
+  }
+  return entries;
 }
-$('#btnAddMeta').addEventListener('click', () => { state.meta.push({ k: '', v: '' }); renderMetaRows(); });
-$('#metaRows').addEventListener('input', (e) => {
-  const el = e.target;
-  if (el.dataset.i === undefined) return;
-  state.meta[+el.dataset.i][el.dataset.f] = el.value;
-});
-$('#metaRows').addEventListener('click', (e) => {
-  const del = e.target.closest('[data-del]');
-  if (!del) return;
-  state.meta.splice(+del.dataset.del, 1);
-  renderMetaRows();
-});
+
+/* ── image upload ───────────────────────────────────────────────────── */
+const MAX_UPLOAD = 2 * 1024 * 1024;
+const zone = $('#uploadZone');
+const fileInput = $('#imageInput');
+
+function toBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(new Error('could not read the file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function showImage(url, name, size) {
+  $('#imagePreview').src = url;
+  $('#imagePreview').hidden = false;
+  $('#uploadEmpty').hidden = true;
+  $('#uploadMeta').hidden = false;
+  $('#uploadName').textContent = `${name} · ${(size / 1024).toFixed(0)} KB`;
+}
+
+async function handleImage(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    toast('That is not an image file', 'bad');
+    return;
+  }
+  if (file.size > MAX_UPLOAD) {
+    toast(`The image is ${(file.size / 1048576).toFixed(1)} MB — the limit is 2 MB`, 'bad');
+    return;
+  }
+  showImage(URL.createObjectURL(file), file.name, file.size);
+  $('#uploadStatus').innerHTML = '<span class="spin">pinning to IPFS…</span>';
+
+  try {
+    const dataBase64 = await toBase64(file);
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ filename: file.name, contentType: file.type, dataBase64 }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.hint ? `${json.error} — ${json.hint}` : json.error || `upload failed (${res.status})`);
+    $('#metaImageUri').value = json.uri;
+    $('#uploadStatus').innerHTML = `pinned · <b class="mono">${json.uri}</b>`;
+    state.signed = null;
+    renderTerms();
+    toast('Image pinned', 'ok');
+  } catch (error) {
+    $('#uploadStatus').innerHTML = `<b>not pinned — ${error.message}</b>. The token can still launch without an image, or paste an existing IPFS URI below.`;
+  }
+}
+
+zone.addEventListener('click', () => fileInput.click());
+zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+fileInput.addEventListener('change', () => handleImage(fileInput.files[0]));
+['dragenter', 'dragover'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add('is-over'); }));
+['dragleave', 'drop'].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove('is-over'); }));
+zone.addEventListener('drop', (e) => handleImage(e.dataTransfer.files[0]));
 
 function termsMessage() {
-  const keys = [];
-  const values = [];
-  for (const m of state.meta) {
-    if (!m.k) continue;
-    keys.push(m.k);
-    values.push(m.v || '');
-  }
+  const entries = metaEntries();
+  const keys = entries.map((e) => e[0]);
+  const values = entries.map((e) => e[1]);
   return {
     oldToken: state.token.addr || NATIVE_TOKEN,
     tokenName: $('#metaName').value.trim(),
@@ -321,6 +377,10 @@ function renderTerms() {
   const shown = Number(minTokens) / 10 ** decimals;
 
   $('#sumMeta').textContent = `${$('#metaName').value.trim() || '—'} · ${$('#metaSymbol').value.trim() || '—'}`;
+  const entries = metaEntries();
+  $('#metaNote').innerHTML = entries.length
+    ? `Clanker stores this on-chain: <b>${entries.map((e) => e[0]).join(', ')}</b>. Only the image file is pinned to IPFS — everything else lives in the token contract.`
+    : `Clanker stores the name, symbol and tax on-chain. The image is optional — real v5 tokens on Base launch without one.`;
   $('#sumMin').textContent = `${pct}% of supply`;
   $('#collectTarget').textContent = `${pct}% of supply`;
   $('#sumShare').textContent = 'pro-rata by deposit';
@@ -404,10 +464,9 @@ $('#btnCopyRequest').addEventListener('click', async () => {
   }
 });
 
-renderMetaRows();
 renderTerms();
 
-['#metaName', '#metaSymbol', '#metaURI', '#minSupplyPct', '#collectionDeadline', '#metaEditable']
+['#metaName', '#metaSymbol', '#metaURI', '#metaImageUri', '#metaDescription', '#metaTwitter', '#metaTelegram', '#metaWebsite', '#minSupplyPct', '#collectionDeadline', '#metaEditable']
   .forEach((sel) => {
     const el = $(sel);
     if (el) el.addEventListener('input', () => { state.signed = null; renderTerms(); });

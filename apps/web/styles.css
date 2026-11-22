@@ -38,6 +38,8 @@ html[data-theme="light"] {
 }
 
 * { box-sizing: border-box; }
+/* the hidden attribute must always win over a display rule */
+[hidden] { display: none !important; }
 html { background: var(--bg); min-height: 100%; }
 body { min-height: 100vh; }
 html, body { margin: 0; padding: 0; }
@@ -444,3 +446,34 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
   .meta-row { grid-template-columns: minmax(0,1fr) 30px; }
   .meta-row .input:first-child { grid-column: 1 / -1; }
 }
+
+
+/* ── image upload ──────────────────────────────────────────── */
+.upload {
+  position: relative; display: grid; place-items: center; gap: 8px;
+  min-height: 148px; padding: 14px; cursor: pointer; text-align: center;
+  border: 1.5px dashed var(--line); border-radius: var(--radius);
+  background: var(--bg-2); transition: .15s ease; overflow: hidden;
+}
+.upload:hover, .upload:focus-visible { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); outline: none; }
+.upload.is-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }
+.upload-empty { display: grid; gap: 4px; justify-items: center; }
+.upload-empty b { font-size: 13.5px; }
+.upload-empty span:last-child { color: var(--dim); font-size: 12px; }
+.upload-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--accent); font-size: 16px;
+}
+.upload-preview { max-width: 100%; max-height: 168px; border-radius: 10px; display: block; }
+.upload-meta { display: grid; gap: 3px; font-size: 11.5px; color: var(--dim); text-align: center; }
+.upload-meta .mono { color: var(--muted); overflow-wrap: anywhere; }
+.upload-meta b { color: var(--accent); }
+.spin { color: var(--accent); animation: pulse-soft 1.2s infinite; }
+@keyframes pulse-soft { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+
+.fold { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.fold summary { cursor: pointer; color: var(--dim); font-size: 12.5px; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::before { content: "▸ "; color: var(--accent); }
+.fold[open] summary::before { content: "▾ "; }
+textarea.input { resize: vertical; min-height: 56px; font: inherit; }
