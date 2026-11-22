@@ -18,24 +18,10 @@ const fmtNumber = (n) => {
   return n.toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
 };
 
-/* ── mock source token ─────────────────────────────────────────────── */
-const TOKENS = {
-  '0x995de4e4d294b97c13b1da8940f57888ce17acccc': {
-    name: 'Fee Intel', symbol: 'FEEINTEL', logo: 'FI', version: 'Clanker v4', versionClass: 'badge-warn',
-    launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'WETH', liq: 41820, vol: 9140, holders: 1284,
-    creator: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d', admin: '0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d',
-    addr: '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc',
-    supply: '1000000000000000000000000000', decimals: 18,
-  },
-  '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc': {
-    name: 'Ufo', symbol: 'UFO', logo: 'U', version: 'Clanker v4', versionClass: 'badge-warn',
-    launchpad: 'Clanker v4 — Uniswap v4 pool', pair: 'ETH', liq: 4000, vol: 0, holders: 12,
-    creator: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf', admin: '0x15EDb1c3Eb97feD117098309A6192519a5010bbf',
-    addr: '0x1a64134eb9fe59dea681fa23983d7c4fcc28acccc',
-    supply: '1000000000000000000000000', decimals: 18,
-  },
-};
-const DEMO = '0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc';
+/* ── the example token ──────────────────────────────────────────────── */
+/* A real Clanker v5 token on Base. Everything the app shows for it is read
+ * live from the chain — name, symbol, supply, creator, fee slots, pool. */
+const DEMO = '0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC';
 
 /* ── measured curve (1% tax, anti-snipe off, ETH quote) ─────────────── */
 const ANCHORS = [
@@ -67,7 +53,7 @@ function keepPct(gross, taxPct) {
 }
 
 const state = {
-  token: { ...TOKENS[DEMO.toLowerCase()] },
+  token: { addr: DEMO, creator: '', admin: '', supply: '0', decimals: 18, symbol: '', name: '' },
   tax: 1.5,
   gross: 0.1,
   step: 1,
@@ -136,37 +122,11 @@ function renderDetected(t, meta) {
   $('#detectStatus').textContent = meta.status;
 }
 
-function mockToken(addr) {
-  const key = addr.toLowerCase();
-  const t = TOKENS[key];
-  if (!t) return null;
-  return {
-    name: t.name, logo: t.logo, addrShort: short(addr), launchpad: t.launchpad, pair: t.pair,
-    liq: '$' + fmt(t.liq, 0), vol: '$' + fmt(t.vol, 0), holders: fmt(t.holders, 0),
-    creator: short(t.creator), admin: short(t.admin), version: t.version, versionClass: t.versionClass,
-    checks: [
-      { ok: t.liq >= 10000, label: `Pool has real liquidity ($${fmt(t.liq, 0)})` },
-      { ok: true, label: 'Token is tradeable (no honeypot)' },
-      { ok: true, label: 'No transfer fee on sells' },
-      { ok: true, label: 'Pool is graduated / not a bonding curve' },
-      { ok: true, label: '1x swap inside 4% of pool depth' },
-      { ok: true, label: 'Creator wallet reachable for terms' },
-    ],
-  };
-}
-
 async function detect() {
   const raw = $('#tokenInput').value.trim();
   const btn = $('#btnDetect');
   if (!isAddr(raw)) {
     $('#detectStatus').textContent = 'That does not look like a contract address.';
-    return;
-  }
-  const demo = mockToken(raw);
-  if (demo) {
-    state.token = { ...demo, addr: raw };
-    renderDetected(demo, { state: 'demo data', live: false, status: 'Demo token — same numbers the rest of the prototype uses.' });
-    syncCreatorAdmin();
     return;
   }
   btn.disabled = true;
@@ -206,6 +166,10 @@ async function detect() {
     state.token.supply = d.totalSupply || state.token.supply || '0';
     state.token.decimals = d.decimals ?? state.token.decimals ?? 18;
     state.token.symbol = d.symbol || state.token.symbol;
+    state.token.name = d.name || state.token.name;
+    // carry the identity of the old token over to the new one
+    $('#metaName').value = d.name || '';
+    $('#metaSymbol').value = (d.symbol || '').toUpperCase().slice(0, 12);
     syncCreatorAdmin();
   } catch (e) {
     $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';

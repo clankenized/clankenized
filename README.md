@@ -117,9 +117,13 @@ The frontend already builds, signs and exports that payload
 
 ## Status
 
-The UI reads real chain data through `/api/inspect`; the migration itself is still a prototype —
-the numbers come from real simulations. Not built yet: the `MigrationVault` contract, the
-backend (aggregator swap, job state) and the wallet integration.
+The UI reads real chain data through `/api/inspect` — the example token it loads
+(`0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC`, a live Clanker v5 token on Base) is read from
+the chain, so the name, symbol, supply, creator, fee slots, pool and liquidity are all real.
+The migration itself is still a prototype — the numbers come from real simulations.
+
+Not built yet: the `MigrationVault` contract, the backend (aggregator swap, job state, salt
+mining) and the signed execution.
 
 ## Verified Clanker v5 facts (Base, 2026-11-21)
 

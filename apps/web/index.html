@@ -73,39 +73,39 @@
         <div class="card">
           <label class="field-label" for="tokenInput">Token contract address</label>
           <div class="input-row">
-            <input id="tokenInput" class="input mono" value="0x995de4E4d294B97c13b1DA8940f57888ce17aCCcc" spellcheck="false" />
+            <input id="tokenInput" class="input mono" value="0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC" spellcheck="false" />
             <button class="btn btn-primary" id="btnDetect">Detect</button>
           </div>
           <div class="hint-row">
             <span class="hint" id="detectStatus">Works for Clanker v4, Flaunch, Zora, Virtuals, pump.fun-style graduates and any Uniswap v2/v3/v4 pool on Base.</span>
-            <button class="linkish" id="btnDemo">use demo token</button>
+            <button class="linkish" id="btnDemo">load a real example</button>
           </div>
         </div>
 
         <div class="grid-2" id="sourceCards">
           <div class="card">
-            <div class="card-title">Detected token <span class="chip" id="dataState">demo data</span></div>
+            <div class="card-title">Detected token <span class="chip" id="dataState">reading…</span></div>
             <div class="token-head">
               <div class="token-logo" id="srcLogo">FI</div>
               <div>
-                <div class="token-name" id="srcName">Fee Intel</div>
-                <div class="token-meta mono" id="srcAddr">0x995d…aCCcc</div>
+                <div class="token-name" id="srcName">—</div>
+                <div class="token-meta mono" id="srcAddr">—</div>
               </div>
               <span class="badge badge-warn" id="srcVersion">Clanker v4</span>
             </div>
             <div class="kv-list">
               <div class="kv"><span>Source</span><b id="srcLaunchpad">Clanker v4 — Uniswap v4 pool</b></div>
               <div class="kv"><span>Pair</span><b id="srcPair">WETH</b></div>
-              <div class="kv"><span>Pool liquidity</span><b id="srcLiq">$41,820</b></div>
-              <div class="kv"><span>24h volume</span><b id="srcVol">$9,140</b></div>
-              <div class="kv"><span>Holders</span><b id="srcHolders">1,284</b></div>
+              <div class="kv"><span>Pool liquidity</span><b id="srcLiq">—</b></div>
+              <div class="kv"><span>24h volume</span><b id="srcVol">—</b></div>
+              <div class="kv"><span>Holders</span><b id="srcHolders">—</b></div>
               <div class="kv kv-input">
                 <span>Old creator</span>
-                <input class="input input-inline mono" id="srcCreator" value="0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d" spellcheck="false" />
+                <input class="input input-inline mono" id="srcCreator" placeholder="read from chain, or type it" spellcheck="false" />
               </div>
               <div class="kv kv-input">
                 <span>Old admin</span>
-                <input class="input input-inline mono" id="srcAdmin" value="0xCE20a34A0BD7b4e2a95Dd1762597978f4763eA9d" spellcheck="false" />
+                <input class="input input-inline mono" id="srcAdmin" placeholder="read from chain, or type it" spellcheck="false" />
               </div>
               <p class="hint" id="creatorHint">Detected on chain — the creator signs the terms, the admin can later re-point the fee slot.</p>
             </div>
@@ -154,10 +154,10 @@
             </div>
 
             <label class="field-label mt" for="metaName">Name</label>
-            <input class="input" id="metaName" value="Fee Intel" maxlength="32" />
+            <input class="input" id="metaName" placeholder="Token name" maxlength="32" />
 
             <label class="field-label mt" for="metaSymbol">Symbol</label>
-            <input class="input mono" id="metaSymbol" value="FEEINTEL" maxlength="12" />
+            <input class="input mono" id="metaSymbol" placeholder="SYMBOL" maxlength="12" />
 
             <label class="field-label mt" for="metaDescription">Description</label>
             <textarea class="input" id="metaDescription" rows="2" placeholder="One line about the token"></textarea>
@@ -382,8 +382,8 @@
             <div class="token-head">
               <div class="token-logo accent-logo">FI</div>
               <div>
-                <div class="token-name">Fee Intel</div>
-                <div class="token-meta mono">0x2Fa9…CcCc</div>
+                <div class="token-name" id="resultName">—</div>
+                <div class="token-meta mono">0x…cccc</div>
               </div>
               <span class="badge badge-ok">Clanker v5</span>
             </div>
@@ -416,8 +416,8 @@
         <div class="summary-token">
           <div class="token-logo small" id="sumLogo">FI</div>
           <div>
-            <div class="token-name" id="sumName">Fee Intel</div>
-            <div class="token-meta mono" id="sumAddr">0x995d…aCCcc</div>
+            <div class="token-name" id="sumName">—</div>
+            <div class="token-meta mono" id="sumAddr">—</div>
           </div>
         </div>
         <div class="kv-list tight">
