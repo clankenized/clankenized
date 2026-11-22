@@ -75,12 +75,11 @@
         <div class="card">
           <label class="field-label" for="tokenInput">Token contract address</label>
           <div class="input-row">
-            <input id="tokenInput" class="input mono" value="0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC" spellcheck="false" />
+            <input id="tokenInput" class="input mono" placeholder="0x…" spellcheck="false" />
             <button class="btn btn-primary" id="btnDetect">Detect</button>
           </div>
           <div class="hint-row">
             <span class="hint" id="detectStatus">Works for Clanker v4, Flaunch, Zora, Virtuals, pump.fun-style graduates and any Uniswap v2/v3/v4 pool on Base.</span>
-            <button class="linkish" id="btnDemo">load a real example</button>
           </div>
         </div>
 
@@ -262,10 +261,10 @@
             <input type="range" id="prebuyRange" min="0" max="1000" step="1" value="614" />
             <div class="range-scale"><span>0.01 ETH</span><span id="prebuyMidLabel">0.1 ETH</span><span>5 ETH</span></div>
             <div class="prebuy-readout">
-              <div><span>Gross</span><b id="rbGross">0.1000 ETH</b></div>
-              <div><span>Commission 1%</span><b id="rbFee">0.0010 ETH</b></div>
-              <div><span>Prebuy</span><b id="rbPrebuy">0.0990 ETH</b></div>
-              <div><span>Tokens to holders</span><b id="rbTokens">38,164,321</b></div>
+              <div><span>Gross</span><b id="rbGross">—</b></div>
+              <div><span>Commission 1%</span><b id="rbFee">—</b></div>
+              <div><span>Prebuy</span><b id="rbPrebuy">—</b></div>
+              <div><span>Tokens to holders</span><b id="rbTokens">—</b></div>
             </div>
           </div>
         </div>
@@ -275,10 +274,10 @@
           <div class="impact">
             <div class="impact-chart" id="impactChart"></div>
             <div class="impact-side">
-              <div class="stat"><span>Average price paid</span><b id="statAvg">2.5940e-9 ETH/token</b></div>
-              <div class="stat"><span>vs pool start price</span><b id="statVs">+5.02%</b></div>
-              <div class="stat"><span>Share of fair value kept</span><b id="statKeep">95.2%</b></div>
-              <div class="stat"><span>Price impact</span><b id="statImpact">low</b></div>
+              <div class="stat"><span>Average price paid</span><b id="statAvg">—</b></div>
+              <div class="stat"><span>vs pool start price</span><b id="statVs">—</b></div>
+              <div class="stat"><span>Share of fair value kept</span><b id="statKeep">—</b></div>
+              <div class="stat"><span>Price impact</span><b id="statImpact">—</b></div>
             </div>
           </div>
           <p class="note">A single prebuy is clean up to ~0.1 ETH. Past ~0.5 ETH the pool is so shallow that the whole order lifts the price — the chart shows how much of the fair value holders keep.</p>
@@ -483,7 +482,7 @@
           <div class="kv"><span>Tax</span><b id="sumTax">1.5%</b></div>
           <div class="kv"><span>Fee slot</span><b id="sumSlot">old creator + admin</b></div>
           <div class="kv"><span>Commission</span><b>1%</b></div>
-          <div class="kv"><span>Prebuy</span><b id="sumPrebuy">0.0990 ETH</b></div>
+          <div class="kv"><span>Prebuy</span><b id="sumPrebuy">—</b></div>
           <div class="kv"><span>New token</span><b class="mono" id="sumNew">—</b></div>
           <div class="kv"><span>Name / symbol</span><b id="sumMeta">—</b></div>
           <div class="kv"><span>Min collected</span><b id="sumMin">—</b></div>

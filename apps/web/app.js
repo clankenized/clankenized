@@ -10,9 +10,11 @@ import {
   readMigrationRecord, saveMigrationRecord, saveLaunchTerms,
 } from './chain.js';
 
-/* Clankenized — frontend prototype.
- * Numbers come from real eth_call simulations against Clanker v5 on Base
- * (see tools/dryrun-launch.mjs). The chain data here is mock, the model is not.
+/* Clankenized — the frontend.
+ * Every number on the screen comes from the chain: the token is read through
+ * /api/inspect, the launch is simulated with eth_call against the Clanker v5
+ * factory on Base and the migration itself runs through /api/tx and
+ * /api/keeper. Nothing on the screen is sample data.
  */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -22,11 +24,6 @@ const fmtNumber = (n) => {
   if (!Number.isFinite(n)) return '—';
   return n.toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
 };
-
-/* ── the example token ──────────────────────────────────────────────── */
-/* A real Clanker v5 token on Base. Everything the app shows for it is read
- * live from the chain — name, symbol, supply, creator, fee slots, pool. */
-const DEMO = '0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC';
 
 /* The vault is deployed per migration, so its address comes with the
  * migration: ?vault=0x… directly, or ?id=0x… which the API resolves through
@@ -79,12 +76,11 @@ function keepPct(gross, taxPct) {
 }
 
 const state = {
-  token: { addr: DEMO, creator: '', admin: '', supply: '0', decimals: 18, symbol: '', name: '' },
+  token: { addr: '', creator: '', admin: '', supply: '0', decimals: 18, symbol: '', name: '' },
   tax: 1.5,
   gross: 0.1,
   step: 1,
   signed: null,            // the signed migration terms
-  collected: 0.0621,       // ETH actually collected when the launch starts
   imageFailed: false,
   launch: { salt: null, prepared: null, signed: null },
   // the migration vault — one per migration, deployed with CREATE2
@@ -159,6 +155,10 @@ function renderDetected(t, meta) {
 async function detect() {
   const raw = $('#tokenInput').value.trim();
   const btn = $('#btnDetect');
+  if (!raw) {
+    $('#detectStatus').textContent = 'Paste the contract address of the token you want to migrate.';
+    return;
+  }
   if (!isAddr(raw)) {
     $('#detectStatus').textContent = 'That does not look like a contract address.';
     return;
@@ -232,7 +232,6 @@ $('#srcCreator').addEventListener('input', syncCreatorAdmin);
 $('#srcAdmin').addEventListener('input', syncCreatorAdmin);
 
 $('#btnDetect').addEventListener('click', () => detect());
-$('#btnDemo').addEventListener('click', () => { $('#tokenInput').value = DEMO; detect(); });
 
 /* ── the migration vault ─────────────────────────────────────────────── */
 /* One vault per migration, deployed by the VaultFactory with CREATE2. The
@@ -842,7 +841,7 @@ $('#btnPrepare').addEventListener('click', async () => {
       taxBps: String(Math.round(state.tax * 100)),
       feeRecipient: state.token.creator || '',
       feeAdmin: state.token.admin || '',
-      collected: String(state.collected),
+      collected: String(state.gross),
       deadline: String(Math.floor(Date.now() / 1000) + 1200),
       vault: getVaultAddress(),
     });
@@ -1263,8 +1262,6 @@ $('#btnTheme').addEventListener('click', () => {
 // a migration opens from its record (?id=0x…); otherwise the form starts empty
 if (MIGRATION_ID) {
   detect().then(() => loadMigration(MIGRATION_ID));
-} else {
-  detect();
 }
 renderTax();
 renderPreflight();

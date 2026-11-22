@@ -222,9 +222,9 @@ to the vault — the creator's signature is the permission, not their presence.
 
 ## Status
 
-The UI reads real chain data through `/api/inspect` — the example token it loads
-(`0xD072072048da26acEeF6EAD42F0bB7eD05CEcccC`, a live Clanker v5 token on Base) is read from
-the chain, so the name, symbol, supply, creator, fee slots, pool and liquidity are all real.
+The UI reads real chain data through `/api/inspect` — the token address is typed in by
+the creator and read from the chain, so the name, symbol, supply, creator, fee slots,
+pool and liquidity are all real.
 
 `/api/prepare` goes one step further: it mines the salt off-chain, predicts the new
 token's address and pool id and simulates the whole `createLaunchAndBuy` with `eth_call`,
