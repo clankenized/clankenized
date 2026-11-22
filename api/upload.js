@@ -37,22 +37,38 @@ function decodeBase64(value) {
  * it is refreshed on every request instead of expiring in the environment.
  */
 export function pinataJwt() {
+  const list = pinataJwts();
+  return list[0] || null;
+}
+
+/**
+ * The JWTs to try, in order.
+ *
+ * The first one is the normal shape: the subject is the API key and the
+ * signature is made with the secret. The second one covers a pair that was
+ * pasted the wrong way round — Pinata then answers "signature is invalid",
+ * which is otherwise hard to tell apart from a secret from another account.
+ */
+export function pinataJwts() {
   const ready = process.env.PINATA_JWT;
-  if (ready) return ready.trim();
+  if (ready) return [ready.trim()];
 
   // a pasted secret often carries a newline or a space — the signature would
   // not match and Pinata answers "signature is invalid"
   const key = String(process.env.PINATA_API_KEY || '').trim();
   // Pinata calls it "Secret Key"; both names are accepted
   const secret = String(process.env.PINATA_SECRET_KEY || process.env.PINATA_API_KEY_SECRET || '').trim();
-  if (!key || !secret) return null;
+  if (!key || !secret) return [];
 
   const now = Math.floor(Date.now() / 1000);
   const encode = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
   const head = encode({ typ: 'JWT', alg: 'HS256' });
-  const body = encode({ sub: key, iat: now, exp: now + 3600 });
-  const signature = crypto.createHmac('sha256', secret).update(`${head}.${body}`).digest('base64url');
-  return `${head}.${body}.${signature}`;
+  const mint = (subject, signingKey) => {
+    const body = encode({ sub: subject, iat: now, exp: now + 3600 });
+    const signature = crypto.createHmac('sha256', signingKey).update(`${head}.${body}`).digest('base64url');
+    return `${head}.${body}.${signature}`;
+  };
+  return [mint(key, secret), mint(secret, key)];
 }
 
 
@@ -79,17 +95,27 @@ function pinataError(status, body) {
 }
 
 async function pinFileWithPinata({ filename, contentType, buffer }) {
-  const jwt = pinataJwt();
-  if (!jwt) return null;
+  const jwts = pinataJwts();
+  if (!jwts.length) return null;
   const form = new FormData();
   form.append('file', new Blob([buffer], { type: contentType }), filename);
   form.append('network', 'public');
-  const res = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${jwt}` },
-    body: form,
-  });
-  if (!res.ok) throw pinataError(res.status, await res.text());
+  let res;
+  let body = '';
+  let lastError = null;
+  for (const jwt of jwts) {
+    res = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: form,
+    });
+    if (res.ok) break;
+    body = await res.text();
+    lastError = pinataError(res.status, body);
+    // a credential problem will not get better with the next candidate
+    if (res.status !== 401) break;
+  }
+  if (!res.ok) throw lastError;
   const json = await res.json();
   const cid = json.IpfsHash || json.cid;
   if (!cid) throw new Error('pinata: no cid in response');
@@ -97,14 +123,23 @@ async function pinFileWithPinata({ filename, contentType, buffer }) {
 }
 
 async function pinJsonWithPinata(payload) {
-  const jwt = pinataJwt();
-  if (!jwt) return null;
-  const res = await fetch('https://api.pinata.cloud/pinning/pinJSONToIPFS', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pinataContent: payload, network: 'public' }),
-  });
-  if (!res.ok) throw pinataError(res.status, await res.text());
+  const jwts = pinataJwts();
+  if (!jwts.length) return null;
+  let res;
+  let body = '';
+  let lastError = null;
+  for (const jwt of jwts) {
+    res = await fetch('https://api.pinata.cloud/pinning/pinJSONToIPFS', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinataContent: payload, network: 'public' }),
+    });
+    if (res.ok) break;
+    body = await res.text();
+    lastError = pinataError(res.status, body);
+    if (res.status !== 401) break;
+  }
+  if (!res.ok) throw lastError;
   const json = await res.json();
   const cid = json.IpfsHash || json.cid;
   if (!cid) throw new Error('pinata: no cid in response');
