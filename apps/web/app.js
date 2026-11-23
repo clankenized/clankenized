@@ -531,6 +531,12 @@ async function storeRecord(kind) {
       });
     } else {
       if (!state.signed) return;
+      // the signature is bound to the vault address in the domain — if the two
+      // disagree, the record and the chain would read different payloads
+      const signedVault = state.signed?.domain?.verifyingContract || '';
+      if (signedVault && state.vault.address && signedVault.toLowerCase() !== state.vault.address.toLowerCase()) {
+        throw new Error(`the terms were signed against the vault ${signedVault}, but this migration uses ${state.vault.address}`);
+      }
       const res = await saveMigrationRecord({
         id: state.vault.id,
         oldToken: state.token.addr,

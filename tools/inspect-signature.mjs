@@ -6,10 +6,12 @@
  *
  * The file is what the app's "Copy signed request" button puts on the
  * clipboard: the EIP-712 payload plus the signature. This recovers the
- * signer over that payload and compares it with the creator in the terms,
- * so it is clear whether the wallet signed the payload or something else.
+ * signer over that payload — and over the variants a wallet that does not
+ * sign EIP-712 the standard way would have signed instead — so it becomes
+ * clear what the wallet actually signed.
  */
 import { readFileSync } from 'node:fs';
+import { keccak256, toHex, recoverAddress, hashTypedData } from 'viem';
 import { recoverTypedDataAddress } from 'viem/utils';
 import { TERM_TYPES } from '../apps/web/terms.js';
 
@@ -27,30 +29,48 @@ const signature = request.signature || payload.signature;
 const domain = payload.domain || {};
 const message = payload.message || {};
 const primaryType = payload.primaryType || 'MigrationTerms';
+const creator = String(message.feeSlotRecipient || '');
 
 console.log('primary type    :', primaryType);
 console.log('domain          :', JSON.stringify(domain));
-console.log('creator         :', message.feeSlotRecipient);
+console.log('creator         :', creator);
 console.log('signature       :', String(signature).slice(0, 26) + '…', `(${String(signature).replace(/^0x/, '').length / 2} bytes)`);
+console.log('');
 
-let signer = null;
-try {
-  signer = await recoverTypedDataAddress({
-    domain,
-    types: TERM_TYPES,
-    primaryType,
-    message,
-    signature,
-  });
-} catch (error) {
-  console.log('\nThe signature does not recover over this payload:');
-  console.log(' ', String(error.shortMessage || error.message).slice(0, 300));
+const same = (a) => a && creator && a.toLowerCase() === creator.toLowerCase();
+
+/** EIP-712 — the standard. */
+async function typedData(d, m, types = TERM_TYPES) {
+  return recoverTypedDataAddress({ domain: d, types, primaryType, message: m, signature });
 }
 
-console.log('\nrecovered signer :', signer || '—');
-if (signer && message.feeSlotRecipient) {
-  const same = signer.toLowerCase() === String(message.feeSlotRecipient).toLowerCase();
-  console.log(same
-    ? '✓ the signature belongs to the creator — the terms are good'
-    : `✗ the signature belongs to somebody else — the creator is ${message.feeSlotRecipient}`);
+/** The variants a wallet that ignores the typed data would have signed. */
+const variants = [
+  ['EIP-712 over this payload (the standard)', () => typedData(domain, message)],
+  ['EIP-712 with the placeholder vault as the domain', () => typedData(
+    { ...domain, verifyingContract: '0x1111111111111111111111111111111111111111' }, message)],
+  ['EIP-712 with the lowercased addresses in the message', () => typedData(domain, Object.fromEntries(
+    Object.entries(message).map(([k, v]) => [k, typeof v === 'string' && v.startsWith('0x') ? v.toLowerCase() : v]),
+  ))],
+  ['EIP-191 personal_sign of the payload as a string', async () => recoverAddress({
+    hash: keccak256(toHex(JSON.stringify(payload))), signature,
+  })],
+  ['EIP-191 personal_sign of the message as a string', async () => recoverAddress({
+    hash: keccak256(toHex(JSON.stringify(message))), signature,
+  })],
+];
+
+for (const [label, run] of variants) {
+  let signer = null;
+  let note = '';
+  try {
+    signer = await run();
+  } catch (error) {
+    note = `(${String(error.shortMessage || error.message).split('\n')[0].slice(0, 90)})`;
+  }
+  const hit = same(signer) ? '  ← THE CREATOR' : '';
+  console.log(`${signer || '—'}  ${label}${note}${hit}`);
 }
+
+console.log('\nThe hash the vault would check (EIP-712 over this payload):');
+console.log(' ', hashTypedData({ domain, types: TERM_TYPES, primaryType, message }));
