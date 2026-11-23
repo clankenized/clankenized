@@ -119,6 +119,8 @@ async function verifySignature({ vault, primaryType, message, signature, expecte
     const failure = new Error(`the signature was made by ${signer}, not by the creator`);
     failure.status = 403;
     failure.hint = 'the creator in the signed terms has to be the address that signed them';
+    // who signed, who had to sign — a wallet may sign with a session key
+    failure.detail = { signer, expectedSigner: String(expectedSigner) };
     throw failure;
   }
   return signer;
@@ -178,7 +180,7 @@ export default async function handler(req, res) {
           return;
         }
         const { message, signature } = body.launchTerms;
-        await verifySignature({
+        const signer = await verifySignature({
           vault: existing.vault,
           primaryType: 'LaunchTerms',
           message,
@@ -191,7 +193,7 @@ export default async function handler(req, res) {
           metadata: body.metadata || existing.metadata,
           status: 'ready',
         });
-        res.status(200).json({ record: updated, status: 'ready' });
+        res.status(200).json({ record: updated, status: 'ready', signer });
         return;
       }
 
@@ -252,7 +254,7 @@ export default async function handler(req, res) {
         res.status(400).json({ error: 'the signed terms are for a different token' });
         return;
       }
-      await verifySignature({
+      const signer = await verifySignature({
         vault,
         primaryType: 'MigrationTerms',
         message,
@@ -288,7 +290,7 @@ export default async function handler(req, res) {
         launch_terms: existing ? existing.launch_terms : null,
         metadata: body.metadata || (existing ? existing.metadata : null),
       });
-      res.status(200).json({ record, status: deriveStatus(record) });
+      res.status(200).json({ record, status: deriveStatus(record), signer });
       return;
     }
 

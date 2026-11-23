@@ -15,7 +15,12 @@ async function post(path, body) {
     body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.hint ? `${json.error} — ${json.hint}` : (json.error || `request failed (${res.status})`));
+  if (!res.ok) {
+    const error = new Error(json.hint ? `${json.error} — ${json.hint}` : (json.error || `request failed (${res.status})`));
+    error.status = res.status;
+    error.detail = json.detail;
+    throw error;
+  }
   return json;
 }
 

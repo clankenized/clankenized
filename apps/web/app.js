@@ -116,6 +116,8 @@ const state = {
   // the stored record of this migration, when it was loaded from the index
   record: null,
   recordError: null,        // why the last record write failed
+  signerMismatch: false,    // the wallet signed with another key
+  signedSigner: null,       // the address the signature really belongs to
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -347,9 +349,13 @@ function renderVault(error) {
   if (recErr) {
     recErr.hidden = !state.recordError;
     recErr.innerHTML = state.recordError
-      ? `<span class="check bad"><span>✕</span></span> The migration record was not stored — ${esc(state.recordError)}. `
+      ? `<span class="check bad"><span>✕</span></span> ${state.signerMismatch
+          ? 'The signature is not from the creator — '
+          : 'The migration record was not stored — '}${esc(state.recordError)}. `
+        + (state.signerMismatch
+          ? 'The vault checks the signature the same way, so the terms would be rejected on chain too. '
+          : 'The migration itself is unaffected: the vault, the terms and the deposits live on chain. ')
         + `<button class="chip-btn" id="btnRetryRecord" type="button">Try again</button>`
-        + ' The migration itself is unaffected: the vault, the terms and the deposits live on chain.'
       : '';
   }
 
@@ -380,7 +386,8 @@ function renderVault(error) {
   const deployBtn = $('#btnDeployVault');
   const submitBtn = $('#btnSubmitTerms');
   if (deployBtn) deployBtn.hidden = v.deployed;
-  if (submitBtn) submitBtn.hidden = !v.deployed || !state.signed;
+  // a signature the vault would reject is not worth a transaction
+  if (submitBtn) submitBtn.hidden = !v.deployed || !state.signed || state.signerMismatch;
 
   // the link the holders get
   const linkEl = $('#shareLink');
@@ -524,7 +531,7 @@ async function storeRecord(kind) {
       });
     } else {
       if (!state.signed) return;
-      await saveMigrationRecord({
+      const res = await saveMigrationRecord({
         id: state.vault.id,
         oldToken: state.token.addr,
         attempt: 0,
@@ -532,13 +539,27 @@ async function storeRecord(kind) {
         creator: state.token.creator,
         terms: { message: state.signed.message, signature: state.signed.signature },
       });
+      state.signedSigner = res.signer || null;
     }
     state.recordError = null;
+    state.signerMismatch = false;
     renderVault();
   } catch (error) {
     // the migration still works on chain — only the index is missing
     console.warn('[clankenized] the migration record was not stored:', error.message);
-    state.recordError = String(error.message || error);
+    const detail = error.detail && typeof error.detail === 'object' ? error.detail : null;
+    const creator = state.token.creator || '';
+    if (detail?.signer && creator && detail.signer.toLowerCase() !== creator.toLowerCase()) {
+      // The wallet signed with another key — a session key under a managed
+      // wallet, for example. The vault recovers the signature the same way,
+      // so the terms would be rejected on chain as well.
+      state.signerMismatch = true;
+      state.recordError = `the wallet signed with ${detail.signer}, not with the creator ${creator}. `
+        + 'The terms have to be signed by the creator\'s own key — a wallet that signs with a session key cannot sign for this migration.';
+    } else {
+      state.signerMismatch = false;
+      state.recordError = String(error.message || error);
+    }
     renderVault();
     toast('The migration record could not be stored: ' + state.recordError, 'bad');
   }
@@ -907,7 +928,8 @@ function renderSignStatus() {
     $('#copyHint').textContent = '';
   } else {
     copy.disabled = false;
-    $('#copyHint').textContent = 'Signed by ' + short(state.signed.signer);
+    $('#copyHint').textContent = 'Signed with ' + short(state.signed.signer)
+      + (state.signedSigner ? ' — the signature belongs to ' + short(state.signedSigner) : '');
     $('#signedPreview').hidden = false;
     $('#signedPreview').textContent = JSON.stringify(state.signed, null, 2);
   }
