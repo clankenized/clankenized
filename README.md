@@ -180,10 +180,11 @@ and the wallet sends it. That keeps one implementation of the ABI.
 | `GET /api/tx?op=migration&oldToken=0x…` | the migration id and the vault address it will have |
 | `GET /api/tx?op=state&vault=0x…&holder=0x…` | the vault state: the terms, the collection, the launch, the claim |
 | `GET /api/tx?op=balance&token=0x…&holder=0x…` | a token balance |
-| `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepDust`) |
+| `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepDust`, `proposeCreatorRightsTransfer`, `acceptCreatorRights`, `setCreatorFeeRecipient`) |
 | `POST /api/keeper` | the keeper: 0x quote → `prepareSwap` → `execute` |
 | `GET /api/quote?token=0x…&amount=…` | what the collected balance is worth in ETH — the basis for the slippage floor |
 | `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch (a slippage floor is required) |
+| `GET /api/prepare?…&preview=1` | the same simulation without a floor — the preflight, before anything is collected |
 | `POST /api/upload` | pin the image and the metadata JSON to IPFS |
 
 ## The migration record
@@ -222,6 +223,23 @@ to the vault — the creator's signature is the permission, not their presence.
 5. the creator signs the launch terms, the app submits them;
 6. the keeper fetches the 0x quote, prepares the route and runs `execute()`;
 7. every holder pulls their share with `claim()`.
+
+## Who holds what
+
+| Address | Role |
+|---|---|
+| the **vault** (`MigrationVault`, one per migration) | the creator of the new token — it launches it, holds the deposits and distributes the new tokens |
+| the **Clanker v5 factory** `0x572e88D3…` | deploys the token, creates the pool, keeps the creator-rights registry |
+| the **hook** `0x5E320eA6…` | the fee slots of every pool — the slot admin can move the recipient |
+| the **fee escrow** `0x5dd237d1…` | collects and pays out the tax |
+| the **swap executor** | sells the collected tokens for ETH — it never touches the fee slots |
+
+Because the vault is the creator, the creator rights of the new token live in
+the vault contract. The old creator can hand them over
+(`proposeCreatorRightsTransfer`) and the receiver accepts the transfer on the
+Clanker factory (`acceptCreatorRightsTransfer`) — two transactions, so the
+receiver's signature is always needed. The creator's own share of the tax can
+be moved with `setCreatorFeeRecipient`.
 
 ## The keeper's guards
 

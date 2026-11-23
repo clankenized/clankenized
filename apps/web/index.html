@@ -201,7 +201,7 @@
             <div class="kv"><span>Commission</span><b>1% of the gross prebuy</b></div>
             <div class="kv"><span>Launch gas</span><b>paid by us ≈ 0.00002 ETH (Base 0.005 gwei)</b></div>
             <div class="kv"><span>Integrator share</span><b>0% — our revenue is the commission only</b></div>
-            <div class="kv"><span>Creator rights</span><b>held by the vault, transferable to the creator</b></div>
+            <div class="kv"><span>Creator rights</span><b>held by the vault — the old creator hands them over after the launch</b></div>
           </div>
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnToStep3">Run preflight simulation</button></div>
         </div>
@@ -433,7 +433,7 @@
 
         <div class="card" id="rightsCard" hidden>
           <div class="card-title">Creator rights</div>
-          <p class="note">The vault is the creator of the new token, so the creator rights live in the vault contract. The old creator can hand them over — the receiver accepts the transfer on the Clanker factory.</p>
+          <p class="note">The vault is the creator of the new token, so the creator rights live in the vault contract. The old creator proposes the transfer and the receiver accepts it on the Clanker factory — two transactions, so nobody can move the rights without the receiver's signature.</p>
           <div class="kv-list">
             <div class="kv"><span>Creator of the new token</span><b class="mono" id="rightsHolder">—</b></div>
             <div class="kv"><span>Creator fee recipient</span><b class="mono" id="rightsFeeRecipient">—</b></div>
