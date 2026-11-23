@@ -46,8 +46,10 @@ const ROUTE = [{ type: 'tuple[]', components: [
 const saltCache = new Map();
 const SALT_CACHE_MAX = 50;
 
-async function minedSalt({ vault, tokenName, tokenSymbol, draft, tokenDeployer, initCodeHash }) {
-  const key = `${vault}|${tokenName}|${tokenSymbol}`;
+async function minedSalt({ vault, draft, tokenDeployer, initCodeHash }) {
+  // the init code hash covers everything the salt depends on — the creator,
+  // the name, the metadata, the fee slots — so it is the safe key
+  const key = `${vault}|${tokenDeployer}|${initCodeHash}`;
   const hit = saltCache.get(key);
   if (hit) return hit;
 
@@ -178,7 +180,7 @@ export default async function handler(req, res) {
     const initCodeHash = await client.readContract({
       address: A.factory, abi: FAB, functionName: 'launchTokenInitCodeHash', args: [draft],
     });
-    const mined = await minedSalt({ vault, tokenName, tokenSymbol, draft, tokenDeployer, initCodeHash });
+    const mined = await minedSalt({ vault, draft, tokenDeployer, initCodeHash });
 
     // 2. simulate the launch
     const gross = BigInt(Math.round(collectedEth * 1e18));

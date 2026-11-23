@@ -293,6 +293,8 @@ async function refreshVaultState() {
     renderTermsLock();
     renderCollection();
     renderLaunch();
+    // the simulation needs the vault — it is known once the terms are on chain
+    schedulePreflight();
   } catch (error) {
     // a vault that is not deployed yet has no code — that is not an error
     if (state.vault.deployed) {
@@ -1078,8 +1080,9 @@ function renderPreflight() {
   $('#rbPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
   $('#sumPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
 
-  const tokens = p ? Number(p.tokensBoughtFormatted || 0) : 0;
-  $('#rbTokens').textContent = p ? Number(p.tokensBoughtFormatted || 0).toLocaleString('en-US') : '—';
+  // the raw number for the math, the formatted one for the screen
+  const tokens = p ? Number(p.tokensBought || 0) : 0;
+  $('#rbTokens').textContent = p ? String(p.tokensBoughtFormatted || '0') : '—';
 
   const vs = p ? Number(p.vsStartPricePct || 0) : 0;
   $('#statAvg').textContent = p ? Number(p.avgPriceEth || 0).toExponential(4) + ' ETH/token' : '—';
@@ -1110,15 +1113,26 @@ function schedulePreflight() {
 async function runPreflight() {
   const vault = getVaultAddress();
   if (!vault || vault === VAULT_PLACEHOLDER) return;
+  // the fee slot is part of the launch — without the old creator there is
+  // nothing to simulate
+  if (!state.token.creator) return;
   const name = $('#metaName').value.trim() || state.token.symbol || 'Token';
   const symbol = $('#metaSymbol').value.trim() || (state.token.symbol || 'TKN').toUpperCase();
+  // the same identity as the launch, so the preview shows the token that is
+  // really going to be launched
   const params = new URLSearchParams({
     name,
     symbol,
+    uri: $('#metaURI').value.trim(),
+    imageUri: $('#metaImageUri').value.trim(),
+    description: $('#metaDescription').value.trim(),
+    metaEditable: String($('#metaEditable').checked),
+    meta: JSON.stringify(metaEntries()),
     feeRecipient: state.token.creator || '',
     feeAdmin: state.token.admin || '',
     taxBps: String(Math.round(state.tax * 100)),
     collected: String(state.gross),
+    deadline: String(Math.floor(Date.now() / 1000) + 1200),
     vault,
     preview: '1',
   });
@@ -1217,6 +1231,7 @@ function renderTermsLock() {
       : '';
     if (deadline) $('#collectionDeadline').value = deadline;
     state.tax = Number(terms.taxBps || 0) / 100;
+    $('#taxRange').value = String(state.tax);
     renderTax();
   }
 }
@@ -1359,23 +1374,25 @@ function renderCollection() {
   const isCreator = Boolean(wallet.address && chain.migrationTerms
     && wallet.address.toLowerCase() === String(chain.migrationTerms.feeSlotRecipient || '').toLowerCase());
   if (exitCard) {
-    exitCard.hidden = !(chain.cancelled || windowClosed || chain.executed);
+    exitCard.hidden = false;
     const refund = $('#btnRefund');
     const cancel = $('#btnCancel');
     const sweep = $('#btnSweep');
     const hint = $('#exitHint');
     if (refund) {
+      // the contract only pays a refund after the window closed or the
+      // migration was cancelled
       refund.hidden = !ownDeposit || chain.executed;
-      refund.disabled = !ownDeposit || chain.executed;
+      refund.disabled = !ownDeposit || chain.executed || !(chain.cancelled || windowClosed);
     }
     if (cancel) {
       cancel.hidden = !isCreator || chain.executed || chain.cancelled;
-      cancel.disabled = !isCreator || chain.executed || chain.cancelled;
+      cancel.disabled = cancel.hidden;
     }
     if (sweep) {
       // the dust is only swept after the deadline, and only by the creator
       const dust = BigInt(chain.totalDistributed || '0') - BigInt(chain.totalClaimed || '0');
-      sweep.hidden = !isCreator || chain.executed === false || !windowClosed || dust <= 0n;
+      sweep.hidden = !isCreator || !chain.executed || !windowClosed || dust <= 0n;
       sweep.disabled = sweep.hidden;
     }
     if (hint) {
@@ -1383,7 +1400,9 @@ function renderCollection() {
         ? 'The migration ran — claim your new tokens below.'
         : chain.cancelled
           ? 'The migration was cancelled. Every holder can pull their deposit back.'
-          : 'The collection window has closed. Every holder can pull their deposit back.';
+          : windowClosed
+            ? 'The collection window has closed. Every holder can pull their deposit back.'
+            : 'The refund opens when the collection window closes or the creator cancels the migration.';
     }
   }
   if (depositHint) {

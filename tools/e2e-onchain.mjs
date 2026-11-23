@@ -378,6 +378,11 @@ if (submitVisible) {
     console.log('   toasts:', toasts);
     console.log('   console:', consoleAll.slice(-8));
   }
+  // the preflight is a real simulation against the factory
+  await page.waitForTimeout(2500);
+  const preflightTokens = await page.textContent('#rbTokens');
+  check('the preflight simulated the launch', /[0-9]/.test(preflightTokens || ''), `tokens: ${preflightTokens}`);
+
   // what does the app see?
   const stateProbe = await page.evaluate(async (v) => {
     const res = await fetch(`/api/tx?op=state&vault=${v}&holder=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`);
@@ -457,6 +462,23 @@ if (submitLaunchVisible) {
     functionName: 'launchTermsView',
   });
   check('the slippage floor is on chain', BigInt(launchView[9]) > 0n, `minSwapOut ${launchView[9]}`);
+}
+
+// the exit path: the creator cancels the migration and the holder gets the
+// deposit back
+await page.click('.step[data-step="4"]');
+await page.waitForTimeout(1200);
+const cancelVisible = await page.isVisible('#btnCancel');
+check('the creator can cancel the migration', cancelVisible);
+if (cancelVisible) {
+  await page.click('#btnCancel');
+  await page.waitForTimeout(3500);
+  const cancelled = await publicClient.readContract({
+    address: vault,
+    abi: [{ type: 'function', name: 'cancelled', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] }],
+    functionName: 'cancelled',
+  });
+  check('the vault is cancelled', cancelled === true);
 }
 
 // the holders open the link and get the migration
