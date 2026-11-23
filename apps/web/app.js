@@ -115,6 +115,7 @@ const state = {
   chain: null,
   // the stored record of this migration, when it was loaded from the index
   record: null,
+  recordError: null,        // why the last record write failed
 };
 
 /* ── step navigation ───────────────────────────────────────────────── */
@@ -340,6 +341,18 @@ function renderVault(error) {
   const idEl = $('#vaultId');
   if (!el) return;
 
+  // the record is only an index — the chain is what holds the money. When the
+  // write failed, the reason is shown here instead of being swallowed.
+  const recErr = $('#recordError');
+  if (recErr) {
+    recErr.hidden = !state.recordError;
+    recErr.innerHTML = state.recordError
+      ? `<span class="check bad"><span>✕</span></span> The migration record was not stored — ${esc(state.recordError)}. `
+        + `<button class="chip-btn" id="btnRetryRecord" type="button">Try again</button>`
+        + ' The migration itself is unaffected: the vault, the terms and the deposits live on chain.'
+      : '';
+  }
+
   if (error) {
     el.innerHTML = `<span class="check bad"><span>✕</span></span> The vault factory is not reachable — ${esc(error)}`;
     return;
@@ -380,6 +393,12 @@ function renderVault(error) {
   const copyBtn = $('#btnCopyLink');
   if (copyBtn) copyBtn.hidden = !v.id;
 }
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#btnRetryRecord')) return;
+  e.preventDefault();
+  storeRecord(state.launch.signed ? 'launch' : 'migration');
+});
 
 $('#btnDeployVault')?.addEventListener('click', async () => {
   const btn = $('#btnDeployVault');
@@ -514,11 +533,14 @@ async function storeRecord(kind) {
         terms: { message: state.signed.message, signature: state.signed.signature },
       });
     }
+    state.recordError = null;
     renderVault();
   } catch (error) {
     // the migration still works on chain — only the index is missing
     console.warn('[clankenized] the migration record was not stored:', error.message);
-    toast('The migration record could not be stored — the migration itself still works', 'bad');
+    state.recordError = String(error.message || error);
+    renderVault();
+    toast('The migration record could not be stored: ' + state.recordError, 'bad');
   }
 }
 

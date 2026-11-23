@@ -118,6 +118,7 @@ async function verifySignature({ vault, primaryType, message, signature, expecte
   if (!signer || signer === zeroAddress || signer.toLowerCase() !== String(expectedSigner).toLowerCase()) {
     const failure = new Error(`the signature was made by ${signer}, not by the creator`);
     failure.status = 403;
+    failure.hint = 'the creator in the signed terms has to be the address that signed them';
     throw failure;
   }
   return signer;
@@ -293,6 +294,8 @@ export default async function handler(req, res) {
 
     res.status(405).json({ error: 'GET or POST only' });
   } catch (error) {
+    // the reason is logged, so a failed write can be traced in the logs
+    console.error('[clankenized] the migration record was not stored:', error?.message || error);
     res.status(error?.status || 500).json({
       error: String(error?.shortMessage || error?.message || error),
       hint: error?.hint,
