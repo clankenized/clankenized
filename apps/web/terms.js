@@ -135,25 +135,36 @@ export function buildTypedData(message, primaryType = 'MigrationTerms') {
  * `window.ethereum` — with several wallets installed those are not the same
  * one, and the signature would come from the wrong wallet.
  */
-export async function signTerms(message, primaryType, account, provider) {
+export async function signTerms(message, primaryType, account, provider, form = 'object') {
   const walletProvider = provider || window.ethereum;
   if (!walletProvider) throw new Error('No injected wallet found.');
   const payload = buildTypedData(message, primaryType);
   // The payload goes over as an object. Some wallet SDKs read the domain
   // from `params[1].domain` — with the JSON string they find nothing and sign
-  // the struct without the domain separator, which no verifier accepts. When
-  // a wallet insists on the string, it gets the string.
+  // the struct without the domain separator, which no verifier accepts.
+  //
+  // `form` picks the encoding: 'object' or 'string'. The caller tries one,
+  // checks whether the signature recovers to the creator, and falls back to
+  // the other one when it does not.
   let signature;
-  try {
-    signature = await walletProvider.request({
-      method: 'eth_signTypedData_v4',
-      params: [account, payload],
-    });
-  } catch (error) {
+  if (form === 'string') {
     signature = await walletProvider.request({
       method: 'eth_signTypedData_v4',
       params: [account, JSON.stringify(payload)],
     });
+  } else {
+    try {
+      signature = await walletProvider.request({
+        method: 'eth_signTypedData_v4',
+        params: [account, payload],
+      });
+    } catch (error) {
+      // a wallet that refuses the object gets the string
+      signature = await walletProvider.request({
+        method: 'eth_signTypedData_v4',
+        params: [account, JSON.stringify(payload)],
+      });
+    }
   }
   return { ...payload, signature, signer: account };
 }

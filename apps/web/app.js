@@ -553,6 +553,7 @@ async function storeRecord(kind) {
     state.recordError = null;
     state.signerMismatch = false;
     renderVault();
+    return true;
   } catch (error) {
     // the migration still works on chain — only the index is missing
     console.warn('[clankenized] the migration record was not stored:', error.message);
@@ -577,6 +578,8 @@ async function storeRecord(kind) {
     }
     renderVault();
     toast('The migration record could not be stored: ' + state.recordError, 'bad');
+    error.recordError = state.recordError;
+    throw error;
   }
 }
 
@@ -953,16 +956,29 @@ function renderSignStatus() {
 $('#btnSignTerms').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address) return;
-  try {
-    // The domain binds the signature to the vault — the same address the
-    // record is stored for. Set it right here, so the two can never drift.
-    setVaultAddress(state.vault.address);
-    state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider);
-    renderTerms();
-    toast('Migration terms signed by ' + short(creator), 'ok');
-    await storeRecord('migration');
-  } catch (error) {
-    toast(error.message || 'Signing was rejected', 'bad');
+  // The payload is offered as an object first and as a JSON string second.
+  // A wallet that reads the domain from `params[1].domain` sees nothing in
+  // the string and signs the struct without the domain separator — the
+  // record write then says so, and the other encoding is tried.
+  for (const form of ['object', 'string']) {
+    try {
+      // The domain binds the signature to the vault — the same address the
+      // record is stored for. Set it right here, so the two can never drift.
+      setVaultAddress(state.vault.address);
+      state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider, form);
+      renderTerms();
+      await storeRecord('migration');
+      toast('Migration terms signed by ' + short(creator), 'ok');
+      return;
+    } catch (error) {
+      if (error?.detail?.domainless && form === 'object') {
+        console.warn('[clankenized] the wallet ignored the domain separator — retrying with the JSON payload');
+        continue;
+      }
+      if (error?.recordError) return;  // the card already shows the reason
+      toast(error.message || 'Signing was rejected', 'bad');
+      return;
+    }
   }
 });
 
@@ -1135,14 +1151,23 @@ $('#btnPrepare').addEventListener('click', async () => {
 $('#btnSignLaunch').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address || !state.launch.prepared) return;
-  try {
-    setVaultAddress(state.vault.address);
-    state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address, wallet.provider);
-    renderLaunch();
-    toast('Launch terms signed by ' + short(creator), 'ok');
-    await storeRecord('launch');
-  } catch (error) {
-    toast(error.message || 'Signing was rejected', 'bad');
+  for (const form of ['object', 'string']) {
+    try {
+      setVaultAddress(state.vault.address);
+      state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address, wallet.provider, form);
+      renderLaunch();
+      await storeRecord('launch');
+      toast('Launch terms signed by ' + short(creator), 'ok');
+      return;
+    } catch (error) {
+      if (error?.detail?.domainless && form === 'object') {
+        console.warn('[clankenized] the wallet ignored the domain separator — retrying with the JSON payload');
+        continue;
+      }
+      if (error?.recordError) return;
+      toast(error.message || 'Signing was rejected', 'bad');
+      return;
+    }
   }
 });
 
