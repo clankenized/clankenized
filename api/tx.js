@@ -119,6 +119,7 @@ const VAULT_ABI = [
   { type: 'function', name: 'refund', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'cancel', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'sweepDust', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
+  { type: 'function', name: 'sweepEth', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
   { type: 'function', name: 'prepareSwap', stateMutability: 'nonpayable', inputs: [
     { name: 'routeData', type: 'bytes' },
     { name: 'validUntil', type: 'uint256' },
@@ -554,6 +555,17 @@ const ACTIONS = {
       data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'sweepDust', args: [to] }),
       value: '0',
       label: 'Sweep the rounding dust',
+    };
+  },
+
+  async sweepEth({ vault, to }) {
+    if (!isAddress(vault)) throw badRequest('vault must be an address');
+    if (!isAddress(to)) throw badRequest('to must be an address');
+    return {
+      to: vault,
+      data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'sweepEth', args: [to] }),
+      value: '0',
+      label: 'Sweep the ETH the vault holds',
     };
   },
 

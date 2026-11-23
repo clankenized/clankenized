@@ -329,6 +329,78 @@ contract MigrationVaultTest is Test {
         assertEq(factory.creatorFeeRecipient(), to);
     }
 
+    /// @notice The ETH the vault holds can be sent out once the migration is
+    ///         over — otherwise it would sit in the contract forever.
+    function test_TheCreatorCanSweepTheEthAfterTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        vm.deal(address(vault), 1 ether);
+
+        address to = makeAddr("treasury");
+        vm.warp(deadline + 1);
+        vm.prank(creator);
+        vault.sweepEth(to);
+
+        assertEq(to.balance, 1 ether);
+        assertEq(address(vault).balance, 0);
+    }
+
+    /// @notice The same after the launch.
+    function test_TheCreatorCanSweepTheEthAfterTheLaunch() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        vm.deal(address(vault), 2 ether);
+        address to = makeAddr("treasury");
+        vm.prank(creator);
+        vault.sweepEth(to);
+
+        assertEq(to.balance, 2 ether);
+    }
+
+    /// @notice The same after a cancellation.
+    function test_TheCreatorCanSweepTheEthAfterACancel() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(creator);
+        vault.cancel();
+
+        address to = makeAddr("treasury");
+        vm.prank(creator);
+        vault.sweepEth(to);
+        assertEq(to.balance, 1 ether);
+    }
+
+    /// @notice While the migration is still running the ETH may be needed for
+    ///         the launch, so it stays.
+    function test_RevertWhen_TheEthIsSweptWhileTheMigrationIsRunning() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        vm.deal(address(vault), 1 ether);
+
+        vm.prank(creator);
+        vm.expectRevert(MigrationVault.TooEarly.selector);
+        vault.sweepEth(makeAddr("treasury"));
+    }
+
+    /// @notice Only the creator may move the ETH.
+    function test_RevertWhen_SomebodyElseSweepsTheEth() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        vm.deal(address(vault), 1 ether);
+        vm.warp(deadline + 1);
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(MigrationVault.NotCreator.selector);
+        vault.sweepEth(makeAddr("treasury"));
+    }
+
     /// @notice The collection closes with the launch terms: the route is fixed
     ///         by then, so the balance it was built for must not change.
     function test_RevertWhen_ADepositComesAfterTheLaunchTerms() public {

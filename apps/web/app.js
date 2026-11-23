@@ -1648,6 +1648,7 @@ function renderCollection() {
     const refund = $('#btnRefund');
     const cancel = $('#btnCancel');
     const sweep = $('#btnSweep');
+    const sweepEth = $('#btnSweepEth');
     const hint = $('#exitHint');
     if (refund) {
       // the contract only pays a refund after the window closed or the
@@ -1664,6 +1665,13 @@ function renderCollection() {
       const dust = BigInt(chain.totalDistributed || '0') - BigInt(chain.totalClaimed || '0');
       sweep.hidden = !isCreator || !chain.executed || !windowClosed || dust <= 0n;
       sweep.disabled = sweep.hidden;
+    }
+    if (sweepEth) {
+      // the ETH can leave once the migration is over — launched, cancelled or
+      // the window closed — and only the creator may move it
+      const over = chain.executed || chain.cancelled || windowClosed;
+      sweepEth.hidden = !isCreator || !over;
+      sweepEth.disabled = sweepEth.hidden;
     }
     if (hint) {
       hint.textContent = chain.executed
@@ -1786,9 +1794,24 @@ async function sweepDust() {
   }
 }
 
+async function sweepEth() {
+  const btn = $('#btnSweepEth');
+  const to = $('#srcCreator').value.trim() || wallet.address;
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('sweepEth', { vault: state.vault.address, to });
+    toast('The ETH was swept — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The sweep failed', 'bad');
+    if (btn) btn.disabled = false;
+  }
+}
+
 $('#btnRefund')?.addEventListener('click', () => refundDeposit());
 $('#btnCancel')?.addEventListener('click', () => cancelMigration());
 $('#btnSweep')?.addEventListener('click', () => sweepDust());
+$('#btnSweepEth')?.addEventListener('click', () => sweepEth());
 
 /* ── the creator rights of the new token ──────────────────────────────── */
 

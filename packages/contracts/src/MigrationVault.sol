@@ -126,6 +126,7 @@ contract MigrationVault {
     event Claimed(address indexed holder, uint256 amount);
     event SwapPrepared(address indexed by, uint256 validUntil);
     event DustSwept(address indexed to, uint256 amount);
+    event EthSwept(address indexed to, uint256 amount);
     event CreatorRightsProposed(address indexed token, address indexed newCreator);
     event CreatorFeeRecipientChanged(address indexed token, address indexed newRecipient);
 
@@ -454,6 +455,32 @@ contract MigrationVault {
         totalClaimed += dust;
         _transfer(newToken, to, dust);
         emit DustSwept(to, dust);
+    }
+
+    /**
+     * @notice Send the ETH the vault holds to somebody.
+     * @dev The vault takes ETH in — the swap unwraps into it, the keeper may
+     * top it up for the launch fee — and the launch spends it again. Whatever
+     * is left over would sit in the contract forever without this.
+     *
+     * Only the creator (the fee slot recipient) may call it, and only once
+     * the migration is over: the token was launched, the migration was
+     * cancelled, or the deadline passed. Before that the ETH may still be
+     * needed for the launch.
+     *
+     * @param to The address that should receive the ETH.
+     */
+    function sweepEth(address to) external {
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (to == address(0)) revert ZeroAddress();
+        bool over = executed || cancelled || block.timestamp > migrationTerms.collectionDeadline;
+        if (!over) revert TooEarly();
+
+        uint256 amount = address(this).balance;
+        if (amount == 0) revert NothingToClaim();
+        (bool ok,) = payable(to).call{value: amount}("");
+        if (!ok) revert TransferFailed();
+        emit EthSwept(to, amount);
     }
 
     /* ── the creator rights of the new token ─────────────────────────── */
