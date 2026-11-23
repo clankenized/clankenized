@@ -55,6 +55,9 @@ const fmtNumber = (n) => {
  * the VaultFactory (CREATE2, so the address is known before the deployment). */
 const vaultParams = new URLSearchParams(location.search);
 const vaultFromUrl = vaultParams.get('vault');
+// The vault in the URL is only a hint — the address the terms are signed
+// against is always the one the factory predicts, set when the migration is
+// looked up. A vault from the URL must never end up in the EIP-712 domain.
 if (vaultFromUrl) setVaultAddress(vaultFromUrl);
 
 const vaultFromId = vaultParams.get('id');
@@ -945,6 +948,9 @@ $('#btnSignTerms').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address) return;
   try {
+    // The domain binds the signature to the vault — the same address the
+    // record is stored for. Set it right here, so the two can never drift.
+    setVaultAddress(state.vault.address);
     state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider);
     renderTerms();
     toast('Migration terms signed by ' + short(creator), 'ok');
@@ -1124,6 +1130,7 @@ $('#btnSignLaunch').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address || !state.launch.prepared) return;
   try {
+    setVaultAddress(state.vault.address);
     state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address, wallet.provider);
     renderLaunch();
     toast('Launch terms signed by ' + short(creator), 'ok');
