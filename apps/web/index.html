@@ -183,12 +183,39 @@
           <div class="card-title">Collection window <span class="chip">set by creator</span></div>
           <label class="field-label" for="minSupplyPct">Minimum share of the old token's supply</label>
           <div class="input-row">
-            <input class="input mono" id="minSupplyPct" type="number" min="0" max="100" step="0.1" value="10" />
+            <input class="input mono" id="minSupplyPct" type="number" min="0" max="100" step="0.1" value="0.1" />
             <span class="suffix">% of supply</span>
           </div>
           <p class="hint" id="minSupplyReadout">—</p>
           <label class="field-label mt" for="collectionDeadline">Deadline (UTC)</label>
-          <input class="input" id="collectionDeadline" type="datetime-local" />
+          <div class="dl-row">
+            <input class="input" id="collectionDeadline" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD HH:MM" />
+            <button class="btn btn-ghost" id="btnDeadlinePick" type="button" aria-expanded="false" aria-controls="deadlineMenu">Pick</button>
+          </div>
+          <div class="dl-menu" id="deadlineMenu" hidden>
+            <div class="dl-presets" id="dlPresets">
+              <button class="chip-btn" type="button" data-dl-hours="1">+1 hour</button>
+              <button class="chip-btn" type="button" data-dl-hours="6">+6 hours</button>
+              <button class="chip-btn" type="button" data-dl-hours="24">+24 hours</button>
+              <button class="chip-btn" type="button" data-dl-hours="72">+3 days</button>
+              <button class="chip-btn" type="button" data-dl-hours="168">+7 days</button>
+            </div>
+            <div class="dl-cal">
+              <div class="dl-cal-head">
+                <button class="dl-nav" id="dlPrev" type="button" aria-label="Previous month">&#8249;</button>
+                <span id="dlMonth"></span>
+                <button class="dl-nav" id="dlNext" type="button" aria-label="Next month">&#8250;</button>
+              </div>
+              <div class="dl-week"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>
+              <div class="dl-days" id="dlDays"></div>
+            </div>
+            <div class="dl-time">
+              <label>Hour <input class="input mono" id="dlHour" type="number" min="0" max="23" step="1" /></label>
+              <label>Minute <input class="input mono" id="dlMinute" type="number" min="0" max="59" step="5" /></label>
+              <button class="btn btn-primary" id="dlApply" type="button">Set the deadline</button>
+            </div>
+            <p class="hint">The chain only knows UTC — the picker and the field are both UTC.</p>
+          </div>
           <p class="hint" id="deadlineReadout">—</p>
           <p class="note" id="windowNote"></p>
         </div>

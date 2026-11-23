@@ -432,7 +432,7 @@ function unixToUtcInput(value) {
   if (!Number.isFinite(ms)) return '';
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
 /** Open a migration from its record. */
@@ -568,9 +568,124 @@ $('#taxRange').addEventListener('input', (e) => {
 const defaultDeadline = () => {
   const d = new Date(Date.now() + 14 * 864e5);
   const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 };
 $('#collectionDeadline').value = defaultDeadline();
+
+/* ── the deadline picker ───────────────────────────────────────────────
+ * The native datetime-local field opens in Chrome, but in most in-app
+ * browsers and desktop WebViews it has no picker at all and cannot even be
+ * focused — so the deadline goes into a plain text field and the calendar
+ * below is ours. Everything is UTC: the chain knows nothing else.
+ */
+const dl = { y: 0, m: 0, d: 0, hh: 0, mm: 0, view: null };
+const dlPad = (n) => String(n).padStart(2, '0');
+
+/** Read the field — "YYYY-MM-DD HH:MM" or "YYYY-MM-DDTHH:MM". */
+function dlRead() {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(String($('#collectionDeadline').value || '').trim());
+  if (!m) return null;
+  return { y: +m[1], m: +m[2] - 1, d: +m[3], hh: +m[4], mm: +m[5] };
+}
+
+/** Write the field and refresh everything that depends on it. */
+function dlWrite(v) {
+  Object.assign(dl, v);
+  $('#collectionDeadline').value = `${v.y}-${dlPad(v.m + 1)}-${dlPad(v.d)} ${dlPad(v.hh)}:${dlPad(v.mm)}`;
+  state.signed = null;
+  renderTerms();
+}
+
+/** The days of the month that is on screen. */
+function dlRender() {
+  const view = dl.view || { y: dl.y, m: dl.m };
+  dl.view = view;
+  $('#dlMonth').textContent = new Date(Date.UTC(view.y, view.m, 1))
+    .toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const start = (new Date(Date.UTC(view.y, view.m, 1)).getUTCDay() + 6) % 7;  // Monday first
+  const days = new Date(Date.UTC(view.y, view.m + 1, 0)).getUTCDate();
+  const now = new Date();
+  const todayKey = now.getUTCFullYear() * 10000 + (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
+  const cells = [];
+  for (let i = 0; i < start; i++) cells.push('<span class="dl-day empty"></span>');
+  for (let d = 1; d <= days; d++) {
+    const key = view.y * 10000 + (view.m + 1) * 100 + d;
+    const cls = ['dl-day'];
+    if (key === todayKey) cls.push('today');
+    if (view.y === dl.y && view.m === dl.m && d === dl.d) cls.push('sel');
+    cells.push(`<button class="${cls.join(' ')}" type="button" data-dl-day="${d}">${d}</button>`);
+  }
+  $('#dlDays').innerHTML = cells.join('');
+  $('#dlHour').value = dlPad(dl.hh);
+  $('#dlMinute').value = dlPad(dl.mm);
+}
+
+function dlOpen() {
+  const current = dlRead() || dlRead() || {
+    y: new Date().getUTCFullYear(),
+    m: new Date().getUTCMonth(),
+    d: new Date().getUTCDate(),
+    hh: 12,
+    mm: 0,
+  };
+  Object.assign(dl, current);
+  dl.view = { y: current.y, m: current.m };
+  $('#deadlineMenu').hidden = false;
+  $('#btnDeadlinePick').setAttribute('aria-expanded', 'true');
+  dlRender();
+}
+
+function dlClose() {
+  $('#deadlineMenu').hidden = true;
+  $('#btnDeadlinePick').setAttribute('aria-expanded', 'false');
+}
+
+$('#btnDeadlinePick')?.addEventListener('click', () => {
+  if ($('#deadlineMenu').hidden) dlOpen(); else dlClose();
+});
+$('#dlPrev')?.addEventListener('click', () => {
+  const d = new Date(Date.UTC(dl.view.y, dl.view.m - 1, 1));
+  dl.view = { y: d.getUTCFullYear(), m: d.getUTCMonth() };
+  dlRender();
+});
+$('#dlNext')?.addEventListener('click', () => {
+  const d = new Date(Date.UTC(dl.view.y, dl.view.m + 1, 1));
+  dl.view = { y: d.getUTCFullYear(), m: d.getUTCMonth() };
+  dlRender();
+});
+$('#dlDays')?.addEventListener('click', (e) => {
+  // the calendar is re-rendered, so the click must not reach the handler
+  // that closes the menu when it happens outside of it
+  e.stopPropagation();
+  const btn = e.target.closest('[data-dl-day]');
+  if (!btn) return;
+  dl.y = dl.view.y;
+  dl.m = dl.view.m;
+  dl.d = Number(btn.dataset.dlDay);
+  dlRender();
+});
+$('#dlApply')?.addEventListener('click', () => {
+  const hh = Math.min(23, Math.max(0, Number($('#dlHour').value || 0)));
+  const mm = Math.min(59, Math.max(0, Number($('#dlMinute').value || 0)));
+  dlWrite({ y: dl.y, m: dl.m, d: dl.d, hh, mm });
+  dlClose();
+});
+$('#dlPresets')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const btn = e.target.closest('[data-dl-hours]');
+  if (!btn) return;
+  const d = new Date(Date.now() + Number(btn.dataset.dlHours) * 3600e3);
+  dlWrite({
+    y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(),
+    hh: d.getUTCHours(), mm: d.getUTCMinutes(),
+  });
+  dlClose();
+});
+document.addEventListener('click', (e) => {
+  if ($('#deadlineMenu')?.hidden) return;
+  if (e.target.closest('#deadlineMenu') || e.target.closest('#btnDeadlinePick')) return;
+  dlClose();
+});
 
 /* The metadata is handed to Clanker by value — it is stored on-chain by the
  * token contract itself (name, symbol, extraMetadata). The only thing that
@@ -1272,7 +1387,7 @@ function renderTermsLock() {
   if (locked && terms) {
     $('#minSupplyPct').value = String(Number(terms.minSupplyBps || 0) / 100);
     const deadline = terms.collectionDeadline
-      ? new Date(Number(terms.collectionDeadline) * 1000).toISOString().slice(0, 16)
+      ? new Date(Number(terms.collectionDeadline) * 1000).toISOString().slice(0, 16).replace('T', ' ')
       : '';
     if (deadline) $('#collectionDeadline').value = deadline;
     state.tax = Number(terms.taxBps || 0) / 100;

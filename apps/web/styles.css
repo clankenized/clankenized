@@ -237,6 +237,31 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
 .check.bad span { color: var(--bad); }
 .check.warn { color: var(--warn); }
 .check.warn span { color: var(--warn); font-weight: 800; }
+
+/* ── the deadline picker ─────────────────────────────────────────────
+ * The native datetime-local field has no picker in a lot of in-app browsers
+ * and desktop WebViews, and it cannot be typed into either — so the deadline
+ * gets its own: a text field, quick presets and a small calendar. */
+.dl-row { display: flex; gap: 9px; align-items: center; }
+.dl-row .input { flex: 1; min-width: 0; }
+.dl-menu { margin-top: 10px; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--bg-2); display: grid; gap: 13px; }
+.dl-presets { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip-btn { font: inherit; font-size: 12px; font-weight: 650; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.chip-btn:hover { color: var(--accent); border-color: var(--accent); }
+.dl-cal { display: grid; gap: 7px; }
+.dl-cal-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; }
+.dl-nav { font: inherit; font-size: 18px; line-height: 1; color: var(--muted); background: none; border: 1px solid var(--line-soft); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; }
+.dl-nav:hover { color: var(--accent); border-color: var(--accent); }
+.dl-week, .dl-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.dl-week span { text-align: center; font-size: 10.5px; font-weight: 700; color: var(--dim); }
+.dl-day { font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 8px; padding: 6px 0; cursor: pointer; }
+.dl-day:hover { color: var(--accent); background: var(--panel-2); }
+.dl-day.today { border-color: var(--line); }
+.dl-day.sel { color: #0d0a1a; background: var(--accent); border-color: var(--accent); font-weight: 800; }
+.dl-day.empty { visibility: hidden; }
+.dl-time { display: flex; flex-wrap: wrap; gap: 9px; align-items: end; }
+.dl-time label { display: grid; gap: 4px; font-size: 11.5px; color: var(--dim); }
+.dl-time .input { width: 86px; }
 .check.info { color: var(--dim); }
 .check.info span { color: var(--muted); font-weight: 400; }
 
