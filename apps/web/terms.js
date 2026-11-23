@@ -166,5 +166,7 @@ export async function signTerms(message, primaryType, account, provider, form = 
       });
     }
   }
-  return { ...payload, signature, signer: account };
+  // payloadForm says how the payload went over — the copy of the signed
+  // request carries it, so a wrong signature can be traced to the encoding
+  return { ...payload, signature, signer: account, payloadForm: form };
 }

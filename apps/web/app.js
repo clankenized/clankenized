@@ -564,7 +564,8 @@ async function storeRecord(kind) {
       // signature is valid for the creator but over the wrong digest
       state.signerMismatch = true;
       state.recordError = 'the wallet signed the terms without the domain separator, so the signature is over the wrong digest and the vault would reject it. '
-        + 'Sign again with a wallet that implements eth_signTypedData_v4 the standard way — a browser extension in a normal browser is the safest bet.';
+        + 'Reload the page (Ctrl+Shift+R) and sign again — an old tab still sends the payload as a JSON string, and a wallet that reads the domain from it then signs the bare struct. '
+        + 'A wallet extension in a normal browser is the safest bet.';
     } else if (detail?.signer && creator && detail.signer.toLowerCase() !== creator.toLowerCase()) {
       // The wallet signed with another key — a session key under a managed
       // wallet, for example. The vault recovers the signature the same way,
