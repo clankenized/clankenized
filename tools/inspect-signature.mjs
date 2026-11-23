@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { keccak256, toHex, recoverAddress, hashTypedData } from 'viem';
 import { recoverTypedDataAddress } from 'viem/utils';
-import { TERM_TYPES } from '../apps/web/terms.js';
+import { typesFor } from '../apps/web/terms.js';
 
 const raw = process.argv[2] ? readFileSync(process.argv[2], 'utf8') : readFileSync(0, 'utf8');
 let request;
@@ -40,7 +40,7 @@ console.log('');
 const same = (a) => a && creator && a.toLowerCase() === creator.toLowerCase();
 
 /** EIP-712 — the standard. */
-async function typedData(d, m, types = TERM_TYPES) {
+async function typedData(d, m, types = typesFor(primaryType)) {
   return recoverTypedDataAddress({ domain: d, types, primaryType, message: m, signature });
 }
 
@@ -73,4 +73,4 @@ for (const [label, run] of variants) {
 }
 
 console.log('\nThe hash the vault would check (EIP-712 over this payload):');
-console.log(' ', hashTypedData({ domain, types: TERM_TYPES, primaryType, message }));
+console.log(' ', hashTypedData({ domain, types: typesFor(primaryType), primaryType, message }));

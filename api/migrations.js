@@ -30,7 +30,7 @@ import {
 } from 'viem';
 import { recoverTypedDataAddress } from 'viem/utils';
 import { base } from 'viem/chains';
-import { TERM_TYPES } from '../apps/web/terms.js';
+import { typesFor } from '../apps/web/terms.js';
 import { migrationIdFor } from './tx.js';
 
 const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
@@ -103,7 +103,7 @@ async function dbRequest(method, path, { query = '', body, prefer } = {}) {
  */
 async function recoverWithoutDomain({ primaryType, message, signature }) {
   try {
-    const hash = hashTypedData({ domain: {}, types: TERM_TYPES, primaryType, message });
+    const hash = hashTypedData({ domain: {}, types: typesFor(primaryType), primaryType, message });
     return await recoverAddress({ hash, signature });
   } catch {
     return null;
@@ -121,7 +121,7 @@ async function verifySignature({ vault, primaryType, message, signature, expecte
   try {
     signer = await recoverTypedDataAddress({
       domain,
-      types: TERM_TYPES,
+      types: typesFor(primaryType),
       primaryType,
       message,
       signature,

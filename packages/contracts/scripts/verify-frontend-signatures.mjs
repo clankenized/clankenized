@@ -18,7 +18,7 @@ import {
   hashTypedData, defineChain, zeroAddress,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { TERM_TYPES, domain as frontendDomain, setVaultAddress } from '../../../apps/web/terms.js';
+import { typesFor, domain as frontendDomain, setVaultAddress } from '../../../apps/web/terms.js';
 import { ACTIONS } from '../../../api/tx.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -124,14 +124,14 @@ const launchTerms = {
 // the frontend builds its own domain — the script uses the very same one
 setVaultAddress(vault);
 const domain = frontendDomain();
-const types = TERM_TYPES;
+const types = typesFor('MigrationTerms');
 
 check('the frontend domain matches', domain.verifyingContract.toLowerCase() === vault.toLowerCase()
   && domain.chainId === chain.id && domain.name === 'Clankenized' && domain.version === '1',
 `${JSON.stringify(domain)}`);
 
 const migrationDigest = hashTypedData({ domain, types, primaryType: 'MigrationTerms', message: migrationTerms });
-const launchDigest = hashTypedData({ domain, types, primaryType: 'LaunchTerms', message: launchTerms });
+const launchDigest = hashTypedData({ domain, types: typesFor('LaunchTerms'), primaryType: 'LaunchTerms', message: launchTerms });
 
 const onChainMigration = await publicClient.readContract({
   address: vault, abi: vaultAbi, functionName: 'migrationTermsDigest', args: [migrationTerms],

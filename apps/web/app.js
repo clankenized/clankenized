@@ -4,7 +4,7 @@ import {
 } from './wallet.js';
 import {
   signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress,
-  NATIVE_TOKEN, TERM_TYPES, VAULT_PLACEHOLDER,
+  NATIVE_TOKEN, typesFor, VAULT_PLACEHOLDER,
 } from './terms.js';
 import {
   readMigration, readState, readBalance, sendTx, runKeeper, readQuote,
@@ -489,7 +489,7 @@ async function loadMigration(id) {
     if (record.migration_terms) {
       state.signed = {
         domain: { name: 'Clankenized', version: '1', chainId: 8453, verifyingContract: record.vault },
-        types: TERM_TYPES,
+        types: typesFor('MigrationTerms'),
         primaryType: 'MigrationTerms',
         message: record.migration_terms.message,
         signature: record.migration_terms.signature,
@@ -957,23 +957,36 @@ function renderSignStatus() {
 $('#btnSignTerms').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address) return;
-  // The payload is offered as an object first and as a JSON string second.
-  // A wallet that reads the domain from `params[1].domain` sees nothing in
-  // the string and signs the struct without the domain separator — the
-  // record write then says so, and the other encoding is tried.
-  for (const form of ['object', 'string']) {
+  // The payload is offered as an object first and as a JSON string second, and
+  // the types map comes in two flavours — see `typesFor`. A wallet that reads
+  // the domain from `params[1].domain` sees nothing in the string and signs
+  // the struct without the domain separator; a wallet built on ethers refuses
+  // a types map that carries the domain type. Both are only reached when the
+  // previous attempt came back wrong, so the normal flow opens one wallet
+  // popup, not two.
+  const attempts = [
+    { form: 'object', variant: 'metamask' },
+    { form: 'string', variant: 'metamask' },
+    { form: 'object', variant: 'ethers' },
+    { form: 'string', variant: 'ethers' },
+  ];
+  for (const attempt of attempts) {
     try {
       // The domain binds the signature to the vault — the same address the
       // record is stored for. Set it right here, so the two can never drift.
       setVaultAddress(state.vault.address);
-      state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider, form);
+      state.signed = await signTerms(
+        migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider, attempt.form, attempt.variant,
+      );
       renderTerms();
       await storeRecord('migration');
       toast('Migration terms signed by ' + short(creator), 'ok');
       return;
     } catch (error) {
-      if (error?.detail?.domainless && form === 'object') {
-        console.warn('[clankenized] the wallet ignored the domain separator — retrying with the JSON payload');
+      // the wallet signed the terms over the wrong digest — the next attempt
+      // offers the payload in another shape, which asks the wallet again
+      if (error?.detail?.domainless) {
+        console.warn('[clankenized] the wallet signed the terms without the domain separator — retrying', attempt);
         continue;
       }
       if (error?.recordError) return;  // the card already shows the reason
@@ -1152,17 +1165,25 @@ $('#btnPrepare').addEventListener('click', async () => {
 $('#btnSignLaunch').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address || !state.launch.prepared) return;
-  for (const form of ['object', 'string']) {
+  const attempts = [
+    { form: 'object', variant: 'metamask' },
+    { form: 'string', variant: 'metamask' },
+    { form: 'object', variant: 'ethers' },
+    { form: 'string', variant: 'ethers' },
+  ];
+  for (const attempt of attempts) {
     try {
       setVaultAddress(state.vault.address);
-      state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address, wallet.provider, form);
+      state.launch.signed = await signTerms(
+        launchMessage(), 'LaunchTerms', wallet.address, wallet.provider, attempt.form, attempt.variant,
+      );
       renderLaunch();
       await storeRecord('launch');
       toast('Launch terms signed by ' + short(creator), 'ok');
       return;
     } catch (error) {
-      if (error?.detail?.domainless && form === 'object') {
-        console.warn('[clankenized] the wallet ignored the domain separator — retrying with the JSON payload');
+      if (error?.detail?.domainless) {
+        console.warn('[clankenized] the wallet signed the terms without the domain separator — retrying', attempt);
         continue;
       }
       if (error?.recordError) return;

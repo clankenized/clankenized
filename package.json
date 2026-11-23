@@ -11,7 +11,8 @@
     "tools:install": "npm --prefix tools install",
     "test:contracts": "cd packages/contracts && forge test",
     "build:contracts": "cd packages/contracts && forge build",
-    "verify:signatures": "node packages/contracts/scripts/verify-frontend-signatures.mjs"
+    "verify:signatures": "node packages/contracts/scripts/verify-frontend-signatures.mjs",
+    "test:eip712": "node tools/eip712-crosscheck.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -19,5 +20,9 @@
   "dependencies": {
     "clanker-sdk": "^5.1.0",
     "viem": "^2.58.1"
+  },
+  "devDependencies": {
+    "@metamask/eth-sig-util": "^5.1.0",
+    "ethers": "^5.7.2"
   }
 }

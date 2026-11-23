@@ -68,6 +68,46 @@ export const TERM_TYPES = {
   ],
 };
 
+/**
+ * The EIP-712 domain type.
+ *
+ * It has to be part of the types map: @metamask/eth-sig-util — the library
+ * behind MetaMask mobile, OKX and a lot of wallet bridges — fills in an empty
+ * `EIP712Domain` when the map does not carry it, and then hashes the domain
+ * with no fields at all. The name, version, chainId and verifyingContract
+ * would be dropped, the signature would be over a digest nobody else
+ * computes, and the vault would reject it.
+ */
+export const EIP712_DOMAIN_TYPES = [
+  { name: 'name', type: 'string' },
+  { name: 'version', type: 'string' },
+  { name: 'chainId', type: 'uint256' },
+  { name: 'verifyingContract', type: 'address' },
+];
+
+/**
+ * The types of one primary type only, plus the domain type.
+ *
+ * EIP-712 allows the primary type, the struct types it references and the
+ * domain type — nothing else. A wallet that uses ethers v5 refuses a map
+ * with an extra type ("ambiguous primary types or unused types"), and the
+ * ones that swallow the error sign the bare struct with a default domain —
+ * a signature no verifier accepts.
+ */
+export function typesFor(primaryType = 'MigrationTerms', variant = 'metamask') {
+  // 'metamask' carries the domain type — @metamask/eth-sig-util needs it and
+  // hashes the domain with an empty type otherwise, which drops the
+  // verifyingContract. 'ethers' leaves it out — ethers v5 and v6 refuse a
+  // types map with an extra type. Both produce the same digest.
+  if (variant === 'ethers') {
+    return { [primaryType]: TERM_TYPES[primaryType] };
+  }
+  return {
+    EIP712Domain: EIP712_DOMAIN_TYPES,
+    [primaryType]: TERM_TYPES[primaryType],
+  };
+}
+
 export function domain() {
   return {
     name: 'Clankenized',
@@ -119,10 +159,10 @@ export function randomBytes32() {
 }
 
 /** Build the full typed-data payload. */
-export function buildTypedData(message, primaryType = 'MigrationTerms') {
+export function buildTypedData(message, primaryType = 'MigrationTerms', variant = 'metamask') {
   return {
     domain: domain(),
-    types: TERM_TYPES,
+    types: typesFor(primaryType, variant),
     primaryType,
     message,
   };
@@ -135,10 +175,10 @@ export function buildTypedData(message, primaryType = 'MigrationTerms') {
  * `window.ethereum` — with several wallets installed those are not the same
  * one, and the signature would come from the wrong wallet.
  */
-export async function signTerms(message, primaryType, account, provider, form = 'object') {
+export async function signTerms(message, primaryType, account, provider, form = 'object', variant = 'metamask') {
   const walletProvider = provider || window.ethereum;
   if (!walletProvider) throw new Error('No injected wallet found.');
-  const payload = buildTypedData(message, primaryType);
+  const payload = buildTypedData(message, primaryType, variant);
   // The payload goes over as an object. Some wallet SDKs read the domain
   // from `params[1].domain` — with the JSON string they find nothing and sign
   // the struct without the domain separator, which no verifier accepts.
@@ -168,5 +208,5 @@ export async function signTerms(message, primaryType, account, provider, form = 
   }
   // payloadForm says how the payload went over — the copy of the signed
   // request carries it, so a wrong signature can be traced to the encoding
-  return { ...payload, signature, signer: account, payloadForm: form };
+  return { ...payload, signature, signer: account, payloadForm: form, typesVariant: variant };
 }

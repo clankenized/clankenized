@@ -10,7 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { recoverAddress, hashTypedData } from 'viem';
-import { TERM_TYPES } from '../apps/web/terms.js';
+import { typesFor } from '../apps/web/terms.js';
 
 const raw = process.argv[2] ? readFileSync(process.argv[2], 'utf8') : readFileSync(0, 'utf8');
 const request = JSON.parse(raw);
@@ -20,7 +20,7 @@ const domain = payload.domain || {};
 const message = payload.message || {};
 const creator = String(message.feeSlotRecipient || '').toLowerCase();
 
-const types = payload.types || TERM_TYPES;
+const types = payload.types || typesFor(payload.primaryType || 'MigrationTerms');
 const primaryType = payload.primaryType || 'MigrationTerms';
 
 /** the same struct with different field types or a different order */

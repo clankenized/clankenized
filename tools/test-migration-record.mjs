@@ -20,7 +20,7 @@ import {
   createPublicClient, createWalletClient, http, keccak256, encodeAbiParameters, hashTypedData,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { TERM_TYPES } from '../apps/web/terms.js';
+import { typesFor } from '../apps/web/terms.js';
 import { createMigrationsTable, dropMigrationsTable, freePort } from './test-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -144,7 +144,7 @@ const message = {
   collectionDeadline: deadline,
 };
 const domain = { name: 'Clankenized', version: '1', chainId: 8453, verifyingContract: vault };
-const signature = await creator.signTypedData({ domain, types: TERM_TYPES, primaryType: 'MigrationTerms', message });
+const signature = await creator.signTypedData({ domain, types: typesFor('MigrationTerms'), primaryType: 'MigrationTerms', message });
 
 const payload = {
   id: migrationId,
@@ -170,7 +170,7 @@ check('the migration is listed', listed.status === 200 && listed.json.migrations
   `count=${listed.json.migrations?.length}`);
 
 /* 2. a signature from somebody else is refused */
-const strangerSignature = await stranger.signTypedData({ domain, types: TERM_TYPES, primaryType: 'MigrationTerms', message });
+const strangerSignature = await stranger.signTypedData({ domain, types: typesFor('MigrationTerms'), primaryType: 'MigrationTerms', message });
 const forged = await post({ ...payload, terms: { message, signature: strangerSignature } });
 check('a foreign signature is refused', forged.status === 403 || forged.status === 400, `status=${forged.status}`);
 
@@ -198,7 +198,7 @@ const launchMessage = {
   routeData: '0x',
   minSwapOut: '0',
 };
-const launchSignature = await creator.signTypedData({ domain, types: TERM_TYPES, primaryType: 'LaunchTerms', message: launchMessage });
+const launchSignature = await creator.signTypedData({ domain, types: typesFor('LaunchTerms'), primaryType: 'LaunchTerms', message: launchMessage });
 const launch = await post({ id: migrationId, launchTerms: { message: launchMessage, signature: launchSignature } });
 check('the launch terms are stored', launch.status === 200 && launch.json.record?.launch_terms?.signature,
   launch.json.error || '');
