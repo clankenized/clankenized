@@ -6,7 +6,7 @@ import {
   signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN, TERM_TYPES,
 } from './terms.js';
 import {
-  readMigration, readState, readBalance, sendTx, runKeeper,
+  readMigration, readState, readBalance, sendTx, runKeeper, readQuote,
   readMigrationRecord, saveMigrationRecord, saveLaunchTerms,
 } from './chain.js';
 
@@ -20,6 +20,17 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const short = (a) => a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-4) : a || '';
+/** Wei as ETH, with the small numbers readable. */
+const ethOf = (wei) => {
+  try {
+    const value = BigInt(wei || 0);
+    const whole = value / 10n ** 18n;
+    const frac = (value % 10n ** 18n).toString().padStart(18, '0').replace(/0+$/, '');
+    return frac ? `${whole}.${frac.slice(0, 6)}` : String(whole);
+  } catch {
+    return '0';
+  }
+};
 const fmtNumber = (n) => {
   if (!Number.isFinite(n)) return '—';
   return n.toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
@@ -82,7 +93,7 @@ const state = {
   step: 1,
   signed: null,            // the signed migration terms
   imageFailed: false,
-  launch: { salt: null, prepared: null, signed: null },
+  launch: { salt: null, prepared: null, signed: null, quote: null, minSwapOut: '0' },
   // the migration vault — one per migration, deployed with CREATE2
   vault: { id: '', address: '', deployed: false, factory: '' },
   // what the chain says about the vault
@@ -769,6 +780,7 @@ function renderLaunch() {
       <div class="kv"><span>Tokens bought by the prebuy</span><b>${p.tokensBoughtFormatted}</b></div>
       <div class="kv"><span>vs pool start price</span><b>+${p.vsStartPricePct}%</b></div>
       <div class="kv"><span>Holders keep</span><b>${p.holdersKeepPct}% of fair value</b></div>
+      <div class="kv"><span>Slippage floor (signed)</span><b>${ethOf(p.minSwapOut || '0')} ETH</b></div>
       <div class="kv"><span>Creator salt</span><b class="mono">${short(p.creatorSalt)}</b></div>`;
     $('#sumNew').textContent = short(p.token);
     if ($('#resultName')) $('#resultName').textContent = `${$('#metaName').value.trim()} (${$('#metaSymbol').value.trim()})`;
@@ -830,6 +842,26 @@ $('#btnPrepare').addEventListener('click', async () => {
   btn.disabled = true;
   btn.textContent = 'Preparing…';
   try {
+    // The slippage floor: what the collected balance is worth right now, minus
+    // the tolerance the creator picked. The creator signs it into the launch
+    // terms and the vault refuses any swap below it.
+    const deposited = BigInt(state.chain?.deposited || '0');
+    if (deposited <= 0n) {
+      throw new Error('Nothing is collected yet — the holders have to deposit first.');
+    }
+    const slippageBps = BigInt(Math.round(Number($('#slippagePct').value || 5) * 100));
+    const quote = await readQuote(state.token.addr, deposited);
+    const quoted = BigInt(quote.buyAmount || '0');
+    if (quoted <= 0n) {
+      throw new Error('The quote came back empty — the pool may be too shallow to sell into.');
+    }
+    const minSwapOut = (quoted * (10_000n - slippageBps)) / 10_000n;
+    if (minSwapOut <= 0n) {
+      throw new Error('The slippage floor would be zero — lower the tolerance.');
+    }
+    state.launch.quote = quote;
+    state.launch.minSwapOut = minSwapOut.toString();
+
     const params = new URLSearchParams({
       name,
       symbol,
@@ -842,6 +874,7 @@ $('#btnPrepare').addEventListener('click', async () => {
       feeRecipient: state.token.creator || '',
       feeAdmin: state.token.admin || '',
       collected: String(state.gross),
+      minSwapOut: minSwapOut.toString(),
       deadline: String(Math.floor(Date.now() / 1000) + 1200),
       vault: getVaultAddress(),
     });
@@ -987,6 +1020,14 @@ renderLaunch();
     const el = $(sel);
     if (el) el.addEventListener('input', () => { state.signed = null; renderTerms(); });
   });
+
+// the slippage tolerance is part of the signed floor — a change invalidates it
+$('#slippagePct')?.addEventListener('input', () => {
+  state.launch.prepared = null;
+  state.launch.signed = null;
+  state.launch.minSwapOut = '0';
+  renderLaunch();
+});
 
 // any metadata change invalidates the prepared launch (the salt depends on it)
 ['#metaName', '#metaSymbol', '#metaURI', '#metaImageUri', '#metaDescription', '#metaTwitter', '#metaTelegram', '#metaWebsite', '#metaEditable']

@@ -78,8 +78,18 @@ export default async function handler(req, res) {
   const metaEditable = String(q.metaEditable ?? 'true') === 'true';
   const imageUri = String(q.imageUri || '').trim();
   const description = String(q.description || '').trim();
-  // the slippage guard for the old-token -> ETH swap (0 = no guard)
+  // The slippage guard for the old-token -> ETH swap. It has to be a real
+  // number: the creator signs it into the launch terms and the vault refuses
+  // any swap below it. A floor of zero would leave the holders' money without
+  // any protection, so it is refused here.
   const minSwapOut = BigInt(Math.round(num(q.minSwapOut, 0)));
+  if (minSwapOut <= 0n) {
+    res.status(400).json({
+      error: 'the slippage floor is missing',
+      hint: 'ask /api/quote what the collected balance is worth and send minSwapOut',
+    });
+    return;
+  }
 
   const taxConfiguration = {
     buyTaxRate: taxBps * (TAX_SCALE / 100n),   // bps -> 1e-6 scale

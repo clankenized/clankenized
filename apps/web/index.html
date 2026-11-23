@@ -392,6 +392,10 @@
             <label class="check mt"><input type="checkbox" id="metaEditable" /><span>Metadata stays editable after launch</span></label>
           <p class="note" id="metaNote">The image is pinned to IPFS and the metadata JSON is generated for you — the same shape Clanker reads.</p>
 
+          <label class="field-label mt" for="slippagePct">Slippage tolerance on the holders' swap</label>
+          <input class="input" id="slippagePct" type="number" min="0.5" max="50" step="0.5" value="5" />
+          <p class="hint">The migration sells the collected tokens in one swap. The floor the creator signs is the quote minus this tolerance — the migration refuses to run below it.</p>
+
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnPrepare">Prepare the launch</button></div>
         </div>
 

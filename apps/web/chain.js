@@ -52,6 +52,11 @@ export function runKeeper(vault) {
   return post('/api/keeper', { vault });
 }
 
+/** What the collected balance is worth in ETH — the basis for the slippage floor. */
+export function readQuote(token, amount) {
+  return get('/api/quote', { token, amount: String(amount) });
+}
+
 /** The stored record of a migration — the signed terms and the metadata. */
 export function readMigrationRecord(id) {
   return get('/api/migrations', { id });
