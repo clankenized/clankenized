@@ -115,12 +115,10 @@
           <div class="card">
             <div class="card-title">Eligibility checks</div>
             <ul class="checks" id="checks">
-              <li class="check ok"><span>✔</span> Pool has real liquidity ($41.8k)</li>
-              <li class="check ok"><span>✔</span> Token is tradeable (no honeypot)</li>
-              <li class="check ok"><span>✔</span> No transfer fee on sells</li>
-              <li class="check ok"><span>✔</span> Pool is graduated / not a bonding curve</li>
-              <li class="check ok"><span>✔</span> 1x swap inside 4% of pool depth</li>
-              <li class="check ok"><span>✔</span> Creator wallet reachable for terms</li>
+              <li class="check ok"><span>✔</span> Pool found with liquidity</li>
+              <li class="check ok"><span>✔</span> Can be sold for WETH (no honeypot)</li>
+              <li class="check warn"><span>!</span> Thin pool — the swap moves the price</li>
+              <li class="check info"><span>·</span> Token metadata readable</li>
             </ul>
             <div class="card-foot">
               <button class="btn btn-primary btn-block" id="btnToStep2">Continue to terms</button>

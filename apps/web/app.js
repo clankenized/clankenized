@@ -169,9 +169,11 @@ function renderDetected(t, meta) {
   $('#slotRecipient').textContent = t.creator;
   $('#slotAdmin').textContent = t.admin;
   $('#checks').innerHTML = t.checks
-    .map((c) => c.info
-      ? `<li class="check info"><span>\u00b7</span> ${c.label}</li>`
-      : `<li class="check ${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '\u2714' : '\u2715'}</span> ${c.label}</li>`)
+    .map((c) => {
+      if (c.info) return `<li class="check info"><span>\u00b7</span> ${c.label}</li>`;
+      if (c.warn) return `<li class="check warn"><span>!</span> ${c.label}</li>`;
+      return `<li class="check ${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '\u2714' : '\u2715'}</span> ${c.label}</li>`;
+    })
     .join('');
   $('#dataState').textContent = meta.state;
   $('#dataState').style.color = meta.live ? 'var(--accent)' : 'var(--warn)';
@@ -198,13 +200,20 @@ async function detect() {
     const d = await res.json();
     const c = d.checks || {};
     const version = d.clankerVersion === 'v5' ? 'Clanker v5' : d.clankerVersion === 'v4' ? 'Clanker v4' : 'External token';
+    const sell = d.sell || {};
+    const sellLabel = sell.state === 'yes'
+      ? `Can be sold for WETH — ${ethOf(sell.buyAmount)} ETH for ${sell.bps != null ? (sell.bps / 100) : '?'}% of the supply (no honeypot)`
+      : sell.state === 'no'
+        ? `Cannot be sold for WETH — ${sell.reason || 'no route'}`
+        : 'Sellability not verified right now — the preflight quotes it again before you sign';
+    const liq = d.pool ? d.pool.liquidityUsd : 0;
     renderDetected({
       name: d.name || 'Unknown token',
       logo: (d.symbol || '?').slice(0, 2).toUpperCase(),
       addrShort: short(raw),
       launchpad: d.pool ? d.pool.source : 'no indexed pool found',
       pair: d.pool ? d.pool.quoteSymbol : '—',
-      liq: d.pool ? '$' + fmt(d.pool.liquidityUsd, 0) : '—',
+      liq: d.pool ? '$' + fmt(liq, 0) : '—',
       vol: d.pool ? '$' + fmt(d.pool.volume24h, 0) : '—',
       holders: '—',
       creator: d.creator || 'not found',
@@ -213,10 +222,18 @@ async function detect() {
       versionClass: d.clankerVersion ? 'badge-ok' : 'badge-warn',
       checks: [
         { ok: c.hasPool, label: 'Pool found with liquidity' },
-        { ok: c.liquid, label: 'Liquidity above $1,000' },
-        { ok: c.tradeable, label: 'Token metadata readable' },
-        { ok: c.graduated, label: 'Pool is graduated / not a bonding curve' },
-        { ok: c.depth, label: 'Deep enough for a 1x swap' },
+        sell.state === 'yes'
+          ? { ok: true, label: sellLabel }
+          : sell.state === 'no'
+            ? { ok: false, label: sellLabel }
+            : { warn: true, label: sellLabel },
+        c.depth
+          ? { ok: true, label: `Deep enough for a 1x swap — the pool holds $${fmt(liq, 0)}` }
+          : { warn: true, label: `Thin pool: $${fmt(liq, 0)} of liquidity — the swap will move the price` },
+        c.liquid
+          ? { ok: true, label: 'Liquidity above $1,000' }
+          : { warn: true, label: 'Liquidity below $1,000 — the migration will be small' },
+        { info: true, label: 'Token metadata readable — the old token keeps its own name and symbol' },
         c.clankerNative
           ? { ok: true, label: 'Native Clanker token — creator and fee slot read from chain' }
           : { info: true, label: 'External token — the old creator and admin have to be entered by hand' },

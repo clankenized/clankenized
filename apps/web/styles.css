@@ -235,6 +235,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
 .check { display: flex; gap: 9px; align-items: flex-start; color: var(--muted); font-size: 13px; }
 .check span { color: var(--accent); font-weight: 700; }
 .check.bad span { color: var(--bad); }
+.check.warn { color: var(--warn); }
+.check.warn span { color: var(--warn); font-weight: 800; }
 .check.info { color: var(--dim); }
 .check.info span { color: var(--muted); font-weight: 400; }
 
