@@ -164,9 +164,22 @@ export default async function handler(req, res) {
   try {
     const account = privateKeyToAccount(KEEPER_KEY.startsWith('0x') ? KEEPER_KEY : `0x${KEEPER_KEY}`);
 
+    // an address without code is not a vault
+    const code = await publicClient.getCode({ address: vault });
+    if (!code || code === '0x') {
+      res.status(400).json({ error: 'that address has no contract on Base' });
+      return;
+    }
+
     /* 1. the vault has to be a vault of our factory — the keeper never signs
           a transaction for a contract it cannot place. */
-    const migrationId = await read('migrationId');
+    let migrationId;
+    try {
+      migrationId = await read('migrationId');
+    } catch {
+      res.status(403).json({ error: 'that contract is not a migration vault' });
+      return;
+    }
     const [vaultOperator, factoryOperator, isVault] = await Promise.all([
       read('swapOperator'),
       publicClient.readContract({ address: factory, abi: FACTORY_ABI, functionName: 'swapOperator' }),
