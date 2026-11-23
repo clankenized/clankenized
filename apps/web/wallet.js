@@ -98,6 +98,7 @@ export function scanWallets() {
       icon: detail.info.icon || null,
       rdns: detail.info.rdns || null,
     });
+
   }
 
   if (typeof window !== 'undefined' && window.ethereum) {
@@ -139,11 +140,29 @@ function bindProviderEvents(p) {
   }
 }
 
+/**
+ * The name of a provider.
+ *
+ * The announced name comes first: many extensions set `isMetaMask`, so the
+ * fingerprint alone would call an OKX or a Rainbow wallet "MetaMask" — and
+ * in a dapp browser the bridge would be indistinguishable from the extension
+ * the user actually picked.
+ */
+export function nameFor(p) {
+  for (const detail of announced.values()) {
+    if (detail.provider === p) return detail.info?.name || nameOf(p);
+  }
+  for (const w of wallet.wallets) {
+    if (w.provider === p) return w.name;
+  }
+  return p ? nameOf(p) : null;
+}
+
 /** Adopt a provider (or clear it). Returns true when the provider changed. */
 function adopt(p) {
   if (wallet.provider === p) return false;
   wallet.provider = p;
-  wallet.providerName = p ? nameOf(p) : null;
+  wallet.providerName = p ? nameFor(p) : null;
   wallet.available = Boolean(p);
   if (p) bindProviderEvents(p);
   emit();

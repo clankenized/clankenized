@@ -564,8 +564,8 @@ async function storeRecord(kind) {
       // signature is valid for the creator but over the wrong digest
       state.signerMismatch = true;
       state.recordError = 'the wallet signed the terms without the domain separator, so the signature is over the wrong digest and the vault would reject it. '
-        + 'Reload the page (Ctrl+Shift+R) and sign again — an old tab still sends the payload as a JSON string, and a wallet that reads the domain from it then signs the bare struct. '
-        + 'A wallet extension in a normal browser is the safest bet.';
+        + `The signature came from ${wallet.providerName || 'the browser wallet'}: a dapp browser's wallet bridge often signs the bare struct and drops the EIP-712 domain. `
+        + 'Switch to the extension itself in the wallet menu, or open this page in a normal desktop browser — the vault only accepts the standard EIP-712 digest.';
     } else if (detail?.signer && creator && detail.signer.toLowerCase() !== creator.toLowerCase()) {
       // The wallet signed with another key — a session key under a managed
       // wallet, for example. The vault recovers the signature the same way,
@@ -934,7 +934,7 @@ function renderSignStatus() {
     el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${esc(short(wallet.address))}</b>) is not the old creator (<b class="mono">${esc(short(creator))}</b>). Only the creator can sign.`;
     btn.disabled = true;
   } else {
-    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${esc(short(creator))}</b>) — ready to sign.`;
+    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${esc(short(creator))}</b>) with <b>${esc(wallet.providerName || 'the browser wallet')}</b> — ready to sign.`;
     btn.disabled = false;
   }
   if (!state.vault.verified) {
