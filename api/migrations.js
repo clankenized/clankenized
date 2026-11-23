@@ -202,7 +202,7 @@ export default async function handler(req, res) {
         res.status(400).json({ error: 'oldToken and vault must be addresses' });
         return;
       }
-      if (id !== migrationIdFor(oldToken, attempt).toLowerCase()) {
+      if (id.toLowerCase() !== migrationIdFor(oldToken, attempt).toLowerCase()) {
         res.status(400).json({ error: 'the id does not match the old token and the attempt' });
         return;
       }
@@ -231,9 +231,20 @@ export default async function handler(req, res) {
         return;
       }
       const { message, signature } = terms;
-      const creator = String(body.creator || message.feeSlotRecipient || '').trim();
+      // the creator is the fee slot recipient of the *signed* terms — the body
+      // cannot name somebody else
+      const creator = String(message.feeSlotRecipient || '').trim();
       if (!isAddress(creator)) {
-        res.status(400).json({ error: 'creator must be an address' });
+        res.status(400).json({ error: 'the signed terms have no fee slot recipient' });
+        return;
+      }
+      if (body.creator && String(body.creator).toLowerCase() !== creator.toLowerCase()) {
+        res.status(400).json({ error: 'the creator is not the fee slot recipient of the signed terms' });
+        return;
+      }
+      // and the signed token has to be the token of the record
+      if (String(message.oldToken || '').toLowerCase() !== oldToken.toLowerCase()) {
+        res.status(400).json({ error: 'the signed terms are for a different token' });
         return;
       }
       await verifySignature({
@@ -246,13 +257,20 @@ export default async function handler(req, res) {
 
       const existing = await readRecord(id);
       if (existing && existing.creator.toLowerCase() !== creator.toLowerCase()) {
-        res.status(403).json({ error: 'this migration belongs to another creator' });
-        return;
+        // The chain is the source of truth. When the vault already carries
+        // terms, the migration belongs to whoever signed them — the record
+        // cannot be taken over. When the vault has no terms yet, nobody has
+        // claimed the migration on chain, so the record may be corrected.
+        const onChain = await readVaultCreator(vault);
+        if (onChain && onChain.toLowerCase() !== creator.toLowerCase()) {
+          res.status(403).json({ error: 'this migration belongs to another creator' });
+          return;
+        }
       }
 
       const record = await writeRecord({
         id,
-        old_token: oldToken,
+        old_token: message.oldToken,
         attempt,
         vault,
         creator,
@@ -280,6 +298,34 @@ export default async function handler(req, res) {
 }
 
 /* ── helpers ──────────────────────────────────────────────────────────── */
+
+/**
+ * The creator of a vault on chain — the fee slot recipient of the terms that
+ * were submitted. Null when the vault has no terms yet.
+ */
+async function readVaultCreator(vault) {
+  try {
+    const terms = await client.readContract({
+      address: vault,
+      abi: [{
+        type: 'function', name: 'migrationTerms', stateMutability: 'view', inputs: [],
+        outputs: [
+          { name: 'oldToken', type: 'address' },
+          { name: 'taxBps', type: 'uint16' },
+          { name: 'feeSlotRecipient', type: 'address' },
+          { name: 'feeSlotAdmin', type: 'address' },
+          { name: 'minSupplyBps', type: 'uint16' },
+          { name: 'collectionDeadline', type: 'uint64' },
+        ],
+      }],
+      functionName: 'migrationTerms',
+    });
+    const recipient = terms[2];
+    return recipient && recipient !== zeroAddress ? recipient : null;
+  } catch {
+    return null;
+  }
+}
 
 async function readRecord(id) {
   const rows = await dbRequest('GET', '', { query: `?id=eq.${id}&select=*&limit=1` });

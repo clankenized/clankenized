@@ -62,4 +62,10 @@ interface IClankerFactory {
         returns (address token, bytes32 poolId, uint256 tokensBought);
 
     function launchTokenInitCodeHash(LaunchParams calldata launchParams) external view returns (bytes32);
+
+    /// @notice The creator proposes to hand the creator rights over.
+    function proposeCreatorRightsTransfer(address token, address newCreator) external;
+
+    /// @notice Where the creator's own share of the tax goes.
+    function setCreatorFeeRecipient(address token, address newCreatorFeeRecipient) external;
 }

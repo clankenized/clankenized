@@ -75,8 +75,15 @@ contract MigrationVaultTest is Test {
             antiSnipeEnabled: false,
             collectionDeadline: deadline,
             routeData: hex"1234",
-            minSwapOut: 0
+            minSwapOut: 1
         });
+    }
+
+    /// @dev the launch terms without a slippage floor — the vault refuses them.
+    function _launchTermsWithoutFloor(uint64 deadline) internal view returns (MigrationVault.LaunchTerms memory) {
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.minSwapOut = 0;
+        return terms;
     }
 
     /// @dev forge-std returns (v, r, s); the contract wants the 65-byte form.
@@ -251,6 +258,75 @@ contract MigrationVaultTest is Test {
 
         vm.expectRevert(MigrationVault.MinimumNotReached.selector);
         vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice A launch without a slippage floor is refused — the single swap
+    ///         that turns the holders' deposit into ETH has to have a floor.
+    function test_RevertWhen_TheLaunchTermsHaveNoSlippageFloor() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTermsWithoutFloor(deadline);
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.NoSlippageFloor.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice The vault is the creator of the new token, so the creator rights
+    ///         live in it — the old creator can hand them over.
+    function test_TheOldCreatorCanHandOverTheCreatorRights() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        // the vault is the creator
+        assertEq(factory.lastCreatorRights(), address(vault));
+
+        address newCreator = makeAddr("newCreator");
+        vm.prank(creator);
+        vault.proposeCreatorRightsTransfer(newCreator);
+
+        // the receiver accepts it on the Clanker factory itself — the factory
+        // only accepts a transfer from the pending creator
+        address newToken = vault.newToken();
+        vm.prank(newCreator);
+        factory.acceptCreatorRightsTransfer(newToken);
+        assertEq(factory.lastCreatorRights(), newCreator);
+    }
+
+    /// @notice Only the old creator may hand over the rights.
+    function test_RevertWhen_SomebodyElseHandsOverTheCreatorRights() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(MigrationVault.NotCreator.selector);
+        vault.proposeCreatorRightsTransfer(makeAddr("newCreator"));
+    }
+
+    /// @notice The creator's own share of the tax can be moved, e.g. to a
+    ///         multisig.
+    function test_TheOldCreatorCanMoveTheCreatorFeeRecipient() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        address to = makeAddr("multisig");
+        vm.prank(creator);
+        vault.setCreatorFeeRecipient(to);
+        assertEq(factory.creatorFeeRecipient(), to);
     }
 
     /// @notice The collection closes with the launch terms: the route is fixed

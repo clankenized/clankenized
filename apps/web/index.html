@@ -304,8 +304,20 @@
           <div class="kv-list">
             <div class="kv"><span>Target (minimum share of supply)</span><b id="collectTarget">—</b></div>
             <div class="kv"><span>Vault address</span><b class="mono" id="collectVault">—</b></div>
+            <div class="kv"><span>Collection closes</span><b id="collectDeadline">—</b></div>
             <div class="kv"><span>Approval method</span><b>ERC-20 approve, one transaction</b></div>
           </div>
+        </div>
+
+        <div class="card" id="exitCard" hidden>
+          <div class="card-title">If the migration does not run</div>
+          <p class="note">Nothing is swapped before the execution, so a migration that never runs leaves every holder whole. The refund is a plain transfer of the deposit.</p>
+          <div class="card-foot">
+            <button class="btn btn-primary btn-block" id="btnRefund" hidden>Refund my deposit</button>
+            <button class="btn btn-ghost btn-block" id="btnCancel" hidden>Cancel the migration</button>
+            <button class="btn btn-ghost btn-block" id="btnSweep" hidden>Sweep the rounding dust</button>
+          </div>
+          <p class="hint" id="exitHint"></p>
         </div>
 
         <div class="card">
@@ -417,6 +429,25 @@
             <button class="btn btn-primary" id="btnSubmitLaunch" hidden>Submit the launch terms</button>
             <button class="btn btn-primary" id="btnRunMigration" hidden>Run the migration</button>
           </div>
+        </div>
+
+        <div class="card" id="rightsCard" hidden>
+          <div class="card-title">Creator rights</div>
+          <p class="note">The vault is the creator of the new token, so the creator rights live in the vault contract. The old creator can hand them over — the receiver accepts the transfer on the Clanker factory.</p>
+          <div class="kv-list">
+            <div class="kv"><span>Creator of the new token</span><b class="mono" id="rightsHolder">—</b></div>
+            <div class="kv"><span>Creator fee recipient</span><b class="mono" id="rightsFeeRecipient">—</b></div>
+          </div>
+          <label class="field-label mt" for="rightsNewCreator">Hand the rights to</label>
+          <div class="input-row">
+            <input class="input mono" id="rightsNewCreator" placeholder="0x…" spellcheck="false" />
+            <button class="btn btn-primary" id="btnProposeRights">Propose</button>
+          </div>
+          <div class="card-foot">
+            <button class="btn btn-ghost btn-block" id="btnAcceptRights" hidden>Accept the creator rights</button>
+            <button class="btn btn-ghost btn-block" id="btnMoveFeeRecipient" hidden>Move the creator fee recipient</button>
+          </div>
+          <p class="hint" id="rightsHint"></p>
         </div>
 
         <div class="card gate" id="walletGate" hidden>

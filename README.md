@@ -136,7 +136,7 @@ The frontend already builds, signs and exports both payloads
 | `PINATA_API_KEY` + `PINATA_SECRET_KEY` | the IPFS pinning (a JWT is minted from them per request, so they never expire) — `PINATA_API_KEY_SECRET` is accepted as well |
 | `PINATA_JWT` | an alternative to the two above — it expires after an hour |
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
-| `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0xc6bd9ad09dA0226331b66Fd304Fe820762dA7351` |
+| `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0xd468D68D693D46FcA0CE54055cE712cb5D8E82f1` |
 | `KEEPER_PRIVATE_KEY` | the swap operator key — the keeper prepares the route and runs the migration (it falls back to `CLANKENIZED_PK`) |
 | `SUPABASE_URL` | the Supabase project that holds the migration records |
 | `SUPABASE_SERVICE_ROLE_KEY` | the service role key — the only writer of the records table |

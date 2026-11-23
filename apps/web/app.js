@@ -3,7 +3,8 @@ import {
   selectProvider,
 } from './wallet.js';
 import {
-  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress, NATIVE_TOKEN, TERM_TYPES,
+  signTerms, buildTypedData, ethToWei, utcToUnix, formatUtc, setVaultAddress, getVaultAddress,
+  NATIVE_TOKEN, TERM_TYPES, VAULT_PLACEHOLDER,
 } from './terms.js';
 import {
   readMigration, readState, readBalance, sendTx, runKeeper, readQuote,
@@ -94,6 +95,7 @@ const state = {
   signed: null,            // the signed migration terms
   imageFailed: false,
   launch: { salt: null, prepared: null, signed: null, quote: null, minSwapOut: '0' },
+  preflight: null,         // the real simulation of the launch
   // the migration vault — one per migration, deployed with CREATE2
   vault: { id: '', address: '', deployed: false, factory: '' },
   // what the chain says about the vault
@@ -288,6 +290,7 @@ async function refreshVaultState() {
     // the chain knows whether the vault is deployed
     state.vault.deployed = Boolean(state.chain.deployed);
     renderVault();
+    renderTermsLock();
     renderCollection();
     renderLaunch();
   } catch (error) {
@@ -517,7 +520,14 @@ function renderTax() {
     <div class="seg seg-protocol" style="width:${(protocol / t) * 100}%">protocol</div>
     <div class="seg seg-creator" style="width:${(creator / t) * 100}%">creator</div>`;
 }
-$('#taxRange').addEventListener('input', (e) => { state.tax = +e.target.value; renderTax(); renderPreflight(); });
+$('#taxRange').addEventListener('input', (e) => {
+  state.tax = +e.target.value;
+  // the tax is part of the signed terms — a new value means a new signature
+  state.signed = null;
+  renderTax();
+  renderTerms();
+  renderPreflight();
+});
 
 
 /* ── creator terms ───────────────────────────────────────────────────── */
@@ -1029,6 +1039,9 @@ $('#slippagePct')?.addEventListener('input', () => {
   renderLaunch();
 });
 
+// the name and the symbol are part of the simulation as well
+['#metaName', '#metaSymbol'].forEach((sel) => $(sel)?.addEventListener('input', () => schedulePreflight()));
+
 // any metadata change invalidates the prepared launch (the salt depends on it)
 ['#metaName', '#metaSymbol', '#metaURI', '#metaImageUri', '#metaDescription', '#metaTwitter', '#metaTelegram', '#metaWebsite', '#metaEditable']
   .forEach((sel) => {
@@ -1045,36 +1058,80 @@ $('#slippagePct')?.addEventListener('input', () => {
   });
 
 /* ── preflight ─────────────────────────────────────────────────────── */
+/**
+ * The preflight.
+ *
+ * The numbers come from the factory itself: the launch is simulated with
+ * `eth_call` against Clanker v5, so the price impact and the share of the
+ * fair value the holders keep are the real ones. The curve behind the chart
+ * is an estimate for the other sizes — only the point of the slider is
+ * simulated.
+ */
 function renderPreflight() {
   const gross = state.gross;
   const commission = gross * COMMISSION;
   const prebuy = gross - commission;
-  const keep = keepPct(gross, state.tax);
-  const fair = prebuy / START_PRICE;
-  const tokens = fair * (keep / 100);
-  const avg = prebuy / tokens;
+  const p = state.preflight;
 
   $('#rbGross').textContent = gross.toFixed(4) + ' ETH';
   $('#rbFee').textContent = commission.toFixed(4) + ' ETH';
-  $('#rbPrebuy').textContent = prebuy.toFixed(4) + ' ETH';
-  $('#rbTokens').textContent = Math.round(tokens).toLocaleString('en-US');
-  $('#sumPrebuy').textContent = prebuy.toFixed(4) + ' ETH';
+  $('#rbPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
+  $('#sumPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
 
-  const vs = (avg / START_PRICE - 1) * 100;
-  $('#statAvg').textContent = avg.toExponential(4) + ' ETH/token';
-  $('#statVs').textContent = (vs >= 0 ? '+' : '') + vs.toFixed(2) + '%';
-  $('#statKeep').textContent = keep.toFixed(1) + '%';
+  const tokens = p ? Number(p.tokensBoughtFormatted || 0) : 0;
+  $('#rbTokens').textContent = p ? Number(p.tokensBoughtFormatted || 0).toLocaleString('en-US') : '—';
+
+  const vs = p ? Number(p.vsStartPricePct || 0) : 0;
+  $('#statAvg').textContent = p ? Number(p.avgPriceEth || 0).toExponential(4) + ' ETH/token' : '—';
+  $('#statVs').textContent = p ? (vs >= 0 ? '+' : '') + vs.toFixed(2) + '%' : '—';
+  $('#statKeep').textContent = p ? Number(p.holdersKeepPct || 0).toFixed(1) + '%' : '—';
   const impact = vs < 5 ? 'low' : vs < 25 ? 'moderate' : vs < 60 ? 'high' : 'very high';
   const el = $('#statImpact');
-  el.textContent = impact;
-  el.style.color = vs < 5 ? 'var(--accent)' : vs < 25 ? 'var(--warn)' : 'var(--bad)';
+  el.textContent = p ? impact : '—';
+  el.style.color = p ? (vs < 5 ? 'var(--accent)' : vs < 25 ? 'var(--warn)' : 'var(--bad)') : '';
 
   state.prebuyTokens = tokens;
   renderCollection();
-  $('#sumNote').textContent = `Holders keep ${keep.toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`;
+  $('#sumNote').textContent = p
+    ? `Holders keep ${Number(p.holdersKeepPct || 0).toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`
+    : 'The simulation runs against the factory — a moment.';
 
-  renderChart(gross, keep);
-  renderFlow(gross, commission, prebuy, tokens, keep);
+  renderChart(gross, keepPct(gross, state.tax));
+  renderFlow(gross, commission, prebuy, tokens, p ? Number(p.holdersKeepPct || 0) : keepPct(gross, state.tax));
+}
+
+/** The simulation, debounced — the slider moves a lot. */
+let preflightTimer = null;
+function schedulePreflight() {
+  clearTimeout(preflightTimer);
+  preflightTimer = setTimeout(() => { runPreflight(); }, 700);
+}
+
+async function runPreflight() {
+  const vault = getVaultAddress();
+  if (!vault || vault === VAULT_PLACEHOLDER) return;
+  const name = $('#metaName').value.trim() || state.token.symbol || 'Token';
+  const symbol = $('#metaSymbol').value.trim() || (state.token.symbol || 'TKN').toUpperCase();
+  const params = new URLSearchParams({
+    name,
+    symbol,
+    feeRecipient: state.token.creator || '',
+    feeAdmin: state.token.admin || '',
+    taxBps: String(Math.round(state.tax * 100)),
+    collected: String(state.gross),
+    vault,
+    preview: '1',
+  });
+  try {
+    const res = await fetch('/api/prepare?' + params.toString());
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `preflight failed (${res.status})`);
+    state.preflight = json;
+  } catch (error) {
+    state.preflight = null;
+    console.warn('[clankenized] preflight failed:', error.message);
+  }
+  renderPreflight();
 }
 
 /* ── impact chart ──────────────────────────────────────────────────── */
@@ -1139,6 +1196,30 @@ const asNumber = (value, decimals) => {
   const n = Number(value || 0);
   return decimals > 0 ? n / 10 ** decimals : n;
 };
+
+/**
+ * The terms are locked on chain the moment they are submitted — the tax, the
+ * minimum and the deadline cannot change after that, so the inputs follow the
+ * chain instead of the other way round.
+ */
+function renderTermsLock() {
+  const chain = state.chain;
+  const locked = Boolean(chain && chain.migrationTermsSet);
+  const terms = chain && chain.migrationTerms;
+  for (const sel of ['#taxRange', '#minSupplyPct', '#collectionDeadline']) {
+    const el = $(sel);
+    if (el) el.disabled = locked;
+  }
+  if (locked && terms) {
+    $('#minSupplyPct').value = String(Number(terms.minSupplyBps || 0) / 100);
+    const deadline = terms.collectionDeadline
+      ? new Date(Number(terms.collectionDeadline) * 1000).toISOString().slice(0, 16)
+      : '';
+    if (deadline) $('#collectionDeadline').value = deadline;
+    state.tax = Number(terms.taxBps || 0) / 100;
+    renderTax();
+  }
+}
 
 function renderCollection() {
   const chain = state.chain;
@@ -1224,10 +1305,86 @@ function renderCollection() {
     }
   }
 
+  // the deadline the chain holds, not the one in the form
+  const deadlineTs = Number(chain.deadline || 0);
+  const deadlineCell = $('#collectDeadline');
+  if (deadlineCell) {
+    deadlineCell.textContent = deadlineTs
+      ? `${new Date(deadlineTs * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+      : '—';
+  }
+  const windowClosed = deadlineTs > 0 && Math.floor(Date.now() / 1000) > deadlineTs;
+
+  // the creator rights of the new token
+  const rightsCard = $('#rightsCard');
+  if (rightsCard) {
+    const rights = chain.creatorRights;
+    rightsCard.hidden = !chain.executed || !rights;
+    if (chain.executed && rights) {
+      $('#rightsHolder').textContent = rights.currentCreator || '—';
+      $('#rightsFeeRecipient').textContent = rights.creatorFeeRecipient || '—';
+      const pending = rights.pendingCreator && rights.pendingCreator !== '0x0000000000000000000000000000000000000000'
+        ? rights.pendingCreator : '';
+      const isPending = pending && wallet.address && wallet.address.toLowerCase() === pending.toLowerCase();
+      const accept = $('#btnAcceptRights');
+      if (accept) {
+        accept.hidden = !pending;
+        accept.disabled = !isPending;
+      }
+      const propose = $('#btnProposeRights');
+      if (propose) {
+        propose.disabled = !isCreator || Boolean(pending);
+      }
+      const move = $('#btnMoveFeeRecipient');
+      if (move) move.disabled = !isCreator;
+      const hint = $('#rightsHint');
+      if (hint) {
+        hint.textContent = pending
+          ? `Waiting for ${short(pending)} to accept the transfer.`
+          : isCreator
+            ? 'You are the old creator — you can hand the rights over.'
+            : 'Only the old creator can hand the rights over.';
+      }
+    }
+  }
+
   // the deposit form
   if (depositBtn) {
-    depositBtn.disabled = chain.cancelled || chain.executed;
-    depositBtn.textContent = chain.executed ? 'Migration done' : 'Deposit my tokens';
+    depositBtn.disabled = chain.cancelled || chain.executed || windowClosed;
+    depositBtn.textContent = chain.executed ? 'Migration done' : chain.cancelled ? 'Cancelled' : windowClosed ? 'The window has closed' : 'Deposit my tokens';
+  }
+
+  // the exits: refund for the holders, cancel and sweep for the creator
+  const exitCard = $('#exitCard');
+  const isCreator = Boolean(wallet.address && chain.migrationTerms
+    && wallet.address.toLowerCase() === String(chain.migrationTerms.feeSlotRecipient || '').toLowerCase());
+  if (exitCard) {
+    exitCard.hidden = !(chain.cancelled || windowClosed || chain.executed);
+    const refund = $('#btnRefund');
+    const cancel = $('#btnCancel');
+    const sweep = $('#btnSweep');
+    const hint = $('#exitHint');
+    if (refund) {
+      refund.hidden = !ownDeposit || chain.executed;
+      refund.disabled = !ownDeposit || chain.executed;
+    }
+    if (cancel) {
+      cancel.hidden = !isCreator || chain.executed || chain.cancelled;
+      cancel.disabled = !isCreator || chain.executed || chain.cancelled;
+    }
+    if (sweep) {
+      // the dust is only swept after the deadline, and only by the creator
+      const dust = BigInt(chain.totalDistributed || '0') - BigInt(chain.totalClaimed || '0');
+      sweep.hidden = !isCreator || chain.executed === false || !windowClosed || dust <= 0n;
+      sweep.disabled = sweep.hidden;
+    }
+    if (hint) {
+      hint.textContent = chain.executed
+        ? 'The migration ran — claim your new tokens below.'
+        : chain.cancelled
+          ? 'The migration was cancelled. Every holder can pull their deposit back.'
+          : 'The collection window has closed. Every holder can pull their deposit back.';
+    }
   }
   if (depositHint) {
     const balance = holder ? asNumber(holder.balance, decimals) : 0;
@@ -1293,6 +1450,110 @@ async function claimTokens() {
 
 $('#btnDeposit')?.addEventListener('click', () => depositTokens());
 
+/* ── the exits: refund, cancel, sweep ─────────────────────────────────── */
+
+async function refundDeposit() {
+  const btn = $('#btnRefund');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('refund', { vault: state.vault.address });
+    toast('Refunded — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The refund failed', 'bad');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function cancelMigration() {
+  const btn = $('#btnCancel');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('cancel', { vault: state.vault.address });
+    toast('The migration was cancelled — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The cancellation failed', 'bad');
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function sweepDust() {
+  const btn = $('#btnSweep');
+  const to = $('#srcCreator').value.trim() || wallet.address;
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('sweepDust', { vault: state.vault.address, to });
+    toast('The dust was swept — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The sweep failed', 'bad');
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#btnRefund')?.addEventListener('click', () => refundDeposit());
+$('#btnCancel')?.addEventListener('click', () => cancelMigration());
+$('#btnSweep')?.addEventListener('click', () => sweepDust());
+
+/* ── the creator rights of the new token ──────────────────────────────── */
+
+async function proposeCreatorRights() {
+  const to = $('#rightsNewCreator').value.trim();
+  if (!isAddr(to)) {
+    toast('That is not an address', 'bad');
+    return;
+  }
+  const btn = $('#btnProposeRights');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('proposeCreatorRightsTransfer', { vault: state.vault.address, to });
+    toast('The transfer was proposed — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The proposal failed', 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function acceptCreatorRights() {
+  const btn = $('#btnAcceptRights');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('acceptCreatorRights', { vault: state.vault.address });
+    toast('The creator rights are yours — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The acceptance failed', 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function moveFeeRecipient() {
+  const to = $('#rightsNewCreator').value.trim();
+  if (!isAddr(to)) {
+    toast('That is not an address', 'bad');
+    return;
+  }
+  const btn = $('#btnMoveFeeRecipient');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('setCreatorFeeRecipient', { vault: state.vault.address, to });
+    toast('The fee recipient was moved — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The change failed', 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#btnProposeRights')?.addEventListener('click', () => proposeCreatorRights());
+$('#btnAcceptRights')?.addEventListener('click', () => acceptCreatorRights());
+$('#btnMoveFeeRecipient')?.addEventListener('click', () => moveFeeRecipient());
+
 /* ── theme ─────────────────────────────────────────────────────────── */
 $('#btnTheme').addEventListener('click', () => {
   const el = document.documentElement;
@@ -1306,12 +1567,14 @@ if (MIGRATION_ID) {
 }
 renderTax();
 renderPreflight();
+schedulePreflight();
 // log-scale slider: 0..1000 maps to 0.01 .. 5 ETH
 const sliderToGross = (v) => 0.01 * Math.pow(5 / 0.01, v / 1000);
 const grossToSlider = (g) => Math.round((Math.log(g / 0.01) / Math.log(5 / 0.01)) * 1000);
 $('#prebuyRange').addEventListener('input', (e) => {
   state.gross = sliderToGross(+e.target.value);
   renderPreflight();
+  schedulePreflight();
 });
 $('#prebuyRange').value = grossToSlider(state.gross);
 

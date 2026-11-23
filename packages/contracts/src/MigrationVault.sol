@@ -92,6 +92,8 @@ contract MigrationVault {
     error NotSwapPreparer();
     error TransferFailed();
     error FeeOnTransferToken();
+    error NoSlippageFloor();
+    error NothingToTransfer();
 
     /* ── events ───────────────────────────────────────────────────────── */
 
@@ -124,6 +126,8 @@ contract MigrationVault {
     event Claimed(address indexed holder, uint256 amount);
     event SwapPrepared(address indexed by, uint256 validUntil);
     event DustSwept(address indexed to, uint256 amount);
+    event CreatorRightsProposed(address indexed token, address indexed newCreator);
+    event CreatorFeeRecipientChanged(address indexed token, address indexed newRecipient);
 
     /* ── constants ────────────────────────────────────────────────────── */
 
@@ -334,6 +338,10 @@ contract MigrationVault {
         if (terms.oldToken != migrationTerms.oldToken) revert TermsMismatch();
         if (terms.collectionDeadline != migrationTerms.collectionDeadline) revert TermsMismatch();
         if (terms.metadataKeys.length != terms.metadataValues.length) revert MetadataMismatch();
+        // Without a floor the single swap that turns the holders' deposit into
+        // ETH has no protection at all — the migration must not launch that
+        // way.
+        if (terms.minSwapOut == 0) revert NoSlippageFloor();
         if (_recover(_launchTermsDigest(terms), signature) != migrationTerms.feeSlotRecipient) revert InvalidSignature();
 
         launchTerms = terms;
@@ -446,6 +454,38 @@ contract MigrationVault {
         totalClaimed += dust;
         _transfer(newToken, to, dust);
         emit DustSwept(to, dust);
+    }
+
+    /* ── the creator rights of the new token ─────────────────────────── */
+
+    /**
+     * @notice Hand the creator rights of the new token to somebody else.
+     * @dev The vault is the creator of the new token, so the rights live in
+     *      this contract — without this they would be stuck here forever. The
+     *      old creator (the fee slot recipient) proposes the transfer; the
+     *      receiver accepts it on the Clanker factory itself, because the
+     *      factory only accepts it from the pending creator.
+     * @param to The address that should become the creator.
+     */
+    function proposeCreatorRightsTransfer(address to) external {
+        if (!executed) revert NotExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (to == address(0) || to == address(this)) revert ZeroAddress();
+        IClankerFactory(clankerFactory).proposeCreatorRightsTransfer(newToken, to);
+        emit CreatorRightsProposed(newToken, to);
+    }
+
+    /**
+     * @notice Where the creator's own share of the tax goes.
+     * @dev The creator fee recipient is set at launch to the old creator; this
+     *      lets them move it, e.g. to a multisig.
+     */
+    function setCreatorFeeRecipient(address to) external {
+        if (!executed) revert NotExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (to == address(0)) revert ZeroAddress();
+        IClankerFactory(clankerFactory).setCreatorFeeRecipient(newToken, to);
+        emit CreatorFeeRecipientChanged(newToken, to);
     }
 
     /* ── views ────────────────────────────────────────────────────────── */

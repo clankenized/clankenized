@@ -124,6 +124,8 @@ const VAULT_ABI = [
     { name: 'validUntil', type: 'uint256' },
   ], outputs: [] },
   { type: 'function', name: 'execute', stateMutability: 'payable', inputs: [], outputs: [] },
+  { type: 'function', name: 'proposeCreatorRightsTransfer', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
+  { type: 'function', name: 'setCreatorFeeRecipient', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
 ];
 
 const FACTORY_ABI = [
@@ -134,6 +136,20 @@ const FACTORY_ABI = [
     { name: 'vault', type: 'address' },
   ], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'deployMigration', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [{ type: 'address' }] },
+];
+
+const CLANKER_FACTORY_ABI = [
+  { type: 'function', name: 'acceptCreatorRightsTransfer', stateMutability: 'nonpayable', inputs: [{ name: 'token', type: 'address' }], outputs: [] },
+  { type: 'function', name: 'creatorRights', stateMutability: 'view', inputs: [{ name: 'token', type: 'address' }], outputs: [{
+    name: 'rights', type: 'tuple', components: [
+      { name: 'originalCreator', type: 'address' },
+      { name: 'currentCreator', type: 'address' },
+      { name: 'pendingCreator', type: 'address' },
+      { name: 'creatorFeeRecipient', type: 'address' },
+      { name: 'poolId', type: 'bytes32' },
+      { name: 'metadataEditable', type: 'bool' },
+    ],
+  }] },
 ];
 
 const ERC20_ABI = [
@@ -290,6 +306,27 @@ async function readState(vault, holder) {
 
   const oldToken = migrationTerms[0];
   const hasToken = Boolean(oldToken) && oldToken !== zeroAddress;
+
+  // the creator rights of the new token live in the Clanker factory
+  let creatorRights = null;
+  if (executed && newToken && newToken !== zeroAddress) {
+    try {
+      const rights = await client.readContract({
+        address: clankerFactory,
+        abi: CLANKER_FACTORY_ABI,
+        functionName: 'creatorRights',
+        args: [newToken],
+      });
+      creatorRights = {
+        originalCreator: rights[0],
+        currentCreator: rights[1],
+        pendingCreator: rights[2],
+        creatorFeeRecipient: rights[3],
+      };
+    } catch {
+      creatorRights = null;
+    }
+  }
   const balance = holder && hasToken
     ? await client.readContract({ address: oldToken, abi: ERC20_ABI, functionName: 'balanceOf', args: [holder] })
     : 0n;
@@ -338,6 +375,7 @@ async function readState(vault, holder) {
     swapOperator,
     swapExecutor,
     clankerFactory,
+    creatorRights,
     oldToken,
     decimals,
     symbol,
@@ -501,6 +539,56 @@ const ACTIONS = {
       }),
       value: '0',
       label: 'Prepare the swap route',
+    };
+  },
+
+  async proposeCreatorRightsTransfer({ vault, to }) {
+    if (!isAddress(vault)) throw badRequest('vault must be an address');
+    if (!isAddress(to)) throw badRequest('to must be an address');
+    return {
+      to: vault,
+      data: encodeFunctionData({
+        abi: VAULT_ABI,
+        functionName: 'proposeCreatorRightsTransfer',
+        args: [to],
+      }),
+      value: '0',
+      label: 'Hand the creator rights over',
+    };
+  },
+
+  async setCreatorFeeRecipient({ vault, to }) {
+    if (!isAddress(vault)) throw badRequest('vault must be an address');
+    if (!isAddress(to)) throw badRequest('to must be an address');
+    return {
+      to: vault,
+      data: encodeFunctionData({
+        abi: VAULT_ABI,
+        functionName: 'setCreatorFeeRecipient',
+        args: [to],
+      }),
+      value: '0',
+      label: 'Move the creator fee recipient',
+    };
+  },
+
+  async acceptCreatorRights({ vault }) {
+    if (!isAddress(vault)) throw badRequest('vault must be an address');
+    // the Clanker factory only accepts a transfer from the pending creator,
+    // so the receiver's own wallet sends this
+    const [clankerFactory, newToken] = await Promise.all([
+      client.readContract({ address: vault, abi: VAULT_ABI, functionName: 'clankerFactory' }),
+      client.readContract({ address: vault, abi: VAULT_ABI, functionName: 'newToken' }),
+    ]);
+    return {
+      to: clankerFactory,
+      data: encodeFunctionData({
+        abi: CLANKER_FACTORY_ABI,
+        functionName: 'acceptCreatorRightsTransfer',
+        args: [newToken],
+      }),
+      value: '0',
+      label: 'Accept the creator rights',
     };
   },
 

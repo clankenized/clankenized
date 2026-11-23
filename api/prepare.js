@@ -38,6 +38,27 @@ const ROUTE = [{ type: 'tuple[]', components: [
   { name: 'fee', type: 'uint24' }, { name: 'tickSpacing', type: 'int24' },
   { name: 'hooks', type: 'address' }, { name: 'hookData', type: 'bytes' }] }];
 
+/* ── the salt cache ─────────────────────────────────────────────────────── */
+
+/* Mining the salt takes seconds, and the preflight calls this endpoint on
+ * every move of the slider. The salt only depends on the vault and the
+ * identity of the token, so it is cached under that key. */
+const saltCache = new Map();
+const SALT_CACHE_MAX = 50;
+
+async function minedSalt({ vault, tokenName, tokenSymbol, draft, tokenDeployer, initCodeHash }) {
+  const key = `${vault}|${tokenName}|${tokenSymbol}`;
+  const hit = saltCache.get(key);
+  if (hit) return hit;
+
+  const mined = await mineTaxSalt({ caller: vault, creatorSalt: draft.creatorSalt, tokenDeployer, initCodeHash });
+  if (saltCache.size >= SALT_CACHE_MAX) {
+    saltCache.delete(saltCache.keys().next().value);
+  }
+  saltCache.set(key, mined);
+  return mined;
+}
+
 const asAddress = (v, fallback) => (isAddress(v) ? v : fallback);
 const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
@@ -82,8 +103,13 @@ export default async function handler(req, res) {
   // number: the creator signs it into the launch terms and the vault refuses
   // any swap below it. A floor of zero would leave the holders' money without
   // any protection, so it is refused here.
+  // The preflight is the exception: it only looks at the numbers, it never
+  // launches, and at that point nothing is collected yet — so there is no
+  // quote to derive a floor from. The vault enforces the floor on chain, so
+  // a preview without one can never become a launch.
+  const preview = String(q.preview || '') === '1';
   const minSwapOut = BigInt(Math.round(num(q.minSwapOut, 0)));
-  if (minSwapOut <= 0n) {
+  if (!preview && minSwapOut <= 0n) {
     res.status(400).json({
       error: 'the slippage floor is missing',
       hint: 'ask /api/quote what the collected balance is worth and send minSwapOut',
@@ -152,7 +178,7 @@ export default async function handler(req, res) {
     const initCodeHash = await client.readContract({
       address: A.factory, abi: FAB, functionName: 'launchTokenInitCodeHash', args: [draft],
     });
-    const mined = await mineTaxSalt({ caller: vault, creatorSalt: draft.creatorSalt, tokenDeployer, initCodeHash });
+    const mined = await minedSalt({ vault, tokenName, tokenSymbol, draft, tokenDeployer, initCodeHash });
 
     // 2. simulate the launch
     const gross = BigInt(Math.round(collectedEth * 1e18));
@@ -199,6 +225,7 @@ export default async function handler(req, res) {
     const keep = fair > 0 ? (Number(tokens) / fair) * 100 : 0;
 
     res.status(200).json({
+      preview,
       provisional: vault === PLACEHOLDER_VAULT,
       vault,
       creatorSalt: mined.creatorSalt,

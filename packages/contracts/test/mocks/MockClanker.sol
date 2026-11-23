@@ -23,6 +23,32 @@ contract MockClankerFactory is IClankerFactory {
 
     error InsufficientValue();
 
+    /// @notice The creator rights of the last launch — the vault is the creator.
+    function lastCreatorRights() external view returns (address) {
+        return rightsHolder;
+    }
+
+    // ── the creator rights ──
+    address public pendingCreator;
+    address public creatorFeeRecipient;
+    address public rightsHolder;
+
+    function proposeCreatorRightsTransfer(address token, address newCreator) external {
+        require(msg.sender == rightsHolder, "not the creator");
+        pendingCreator = newCreator;
+    }
+
+    function acceptCreatorRightsTransfer(address token) external {
+        require(msg.sender == pendingCreator, "not the pending creator");
+        rightsHolder = pendingCreator;
+        pendingCreator = address(0);
+    }
+
+    function setCreatorFeeRecipient(address token, address newRecipient) external {
+        require(msg.sender == rightsHolder, "not the creator");
+        creatorFeeRecipient = newRecipient;
+    }
+
     /// @notice The auto-getters skip array members, so expose them explicitly.
     function lastFeeSlots() external view returns (FeeSlotInput[] memory) {
         return lastLaunchParams.feeSlots;
@@ -67,6 +93,9 @@ contract MockClankerFactory is IClankerFactory {
         lastLaunchBuyParams = launchBuyParams;
         lastCaller = msg.sender;
         called = true;
+        // the creator of the new token holds the creator rights
+        rightsHolder = launchParams.creator;
+        creatorFeeRecipient = launchParams.creatorFeeRecipient;
 
         tokensBought = (launchBuyParams.amountIn * tokensPerEth) / 1e18;
         newToken.mint(msg.sender, tokensBought);
