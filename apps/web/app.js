@@ -558,7 +558,13 @@ async function storeRecord(kind) {
     console.warn('[clankenized] the migration record was not stored:', error.message);
     const detail = error.detail && typeof error.detail === 'object' ? error.detail : null;
     const creator = state.token.creator || '';
-    if (detail?.signer && creator && detail.signer.toLowerCase() !== creator.toLowerCase()) {
+    if (detail?.domainless) {
+      // the wallet hashed the struct without the EIP-712 domain — the
+      // signature is valid for the creator but over the wrong digest
+      state.signerMismatch = true;
+      state.recordError = 'the wallet signed the terms without the domain separator, so the signature is over the wrong digest and the vault would reject it. '
+        + 'Sign again with a wallet that implements eth_signTypedData_v4 the standard way — a browser extension in a normal browser is the safest bet.';
+    } else if (detail?.signer && creator && detail.signer.toLowerCase() !== creator.toLowerCase()) {
       // The wallet signed with another key — a session key under a managed
       // wallet, for example. The vault recovers the signature the same way,
       // so the terms would be rejected on chain as well.

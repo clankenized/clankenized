@@ -26,7 +26,7 @@
  */
 import {
   createPublicClient, http, isAddress, keccak256, encodeAbiParameters,
-  verifyTypedData, zeroAddress,
+  hashTypedData, recoverAddress, zeroAddress,
 } from 'viem';
 import { recoverTypedDataAddress } from 'viem/utils';
 import { base } from 'viem/chains';
@@ -93,6 +93,23 @@ async function dbRequest(method, path, { query = '', body, prefer } = {}) {
  * The domain points at the vault, so a signature is only ever valid for the
  * migration it was made for.
  */
+/**
+ * The signer of the same payload when the domain separator is left out.
+ *
+ * Some wallet SDKs read the domain from the payload they are given and find
+ * nothing when it arrives as a JSON string, so they sign the bare struct.
+ * The vault checks the standard digest, so such a signature is worthless —
+ * but it is worth telling the user exactly that.
+ */
+async function recoverWithoutDomain({ primaryType, message, signature }) {
+  try {
+    const hash = hashTypedData({ domain: {}, types: TERM_TYPES, primaryType, message });
+    return await recoverAddress({ hash, signature });
+  } catch {
+    return null;
+  }
+}
+
 async function verifySignature({ vault, primaryType, message, signature, expectedSigner }) {
   const domain = {
     name: DOMAIN_NAME,
@@ -116,11 +133,21 @@ async function verifySignature({ vault, primaryType, message, signature, expecte
     throw failure;
   }
   if (!signer || signer === zeroAddress || signer.toLowerCase() !== String(expectedSigner).toLowerCase()) {
-    const failure = new Error(`the signature was made by ${signer}, not by the creator`);
+    // A wallet that signs the struct without the domain separator produces a
+    // signature no verifier accepts — and it looks like a wrong signer.
+    const withoutDomain = await recoverWithoutDomain({ primaryType, message, signature });
+    const domainless = Boolean(
+      withoutDomain && withoutDomain.toLowerCase() === String(expectedSigner).toLowerCase(),
+    );
+    const failure = new Error(domainless
+      ? 'the wallet signed the terms without the domain separator — it does not implement eth_signTypedData_v4 the standard way'
+      : `the signature was made by ${signer}, not by the creator`);
     failure.status = 403;
-    failure.hint = 'the creator in the signed terms has to be the address that signed them';
+    failure.hint = domainless
+      ? 'sign the terms again with a wallet that hashes the EIP-712 domain, or open the site in a normal browser with a standard extension'
+      : 'the creator in the signed terms has to be the address that signed them';
     // who signed, who had to sign — a wallet may sign with a session key
-    failure.detail = { signer, expectedSigner: String(expectedSigner) };
+    failure.detail = { signer, expectedSigner: String(expectedSigner), domainless };
     throw failure;
   }
   return signer;

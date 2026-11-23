@@ -139,9 +139,21 @@ export async function signTerms(message, primaryType, account, provider) {
   const walletProvider = provider || window.ethereum;
   if (!walletProvider) throw new Error('No injected wallet found.');
   const payload = buildTypedData(message, primaryType);
-  const signature = await walletProvider.request({
-    method: 'eth_signTypedData_v4',
-    params: [account, JSON.stringify(payload)],
-  });
+  // The payload goes over as an object. Some wallet SDKs read the domain
+  // from `params[1].domain` — with the JSON string they find nothing and sign
+  // the struct without the domain separator, which no verifier accepts. When
+  // a wallet insists on the string, it gets the string.
+  let signature;
+  try {
+    signature = await walletProvider.request({
+      method: 'eth_signTypedData_v4',
+      params: [account, payload],
+    });
+  } catch (error) {
+    signature = await walletProvider.request({
+      method: 'eth_signTypedData_v4',
+      params: [account, JSON.stringify(payload)],
+    });
+  }
   return { ...payload, signature, signer: account };
 }
