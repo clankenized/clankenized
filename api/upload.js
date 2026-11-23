@@ -22,7 +22,72 @@
 import crypto from 'node:crypto';
 
 const MAX_BYTES = 3 * 1024 * 1024;
-const ALLOWED = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/svg+xml'];
+const MAX_JSON_BYTES = 256 * 1024;
+// SVG is not on the list: it can carry script, and it would be served from
+// the project's own IPFS namespace.
+const ALLOWED = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+
+/* ── the rate limit ─────────────────────────────────────────────────────── */
+
+/* The endpoint spends the project's Pinata quota, so it cannot be open.
+ * The limit is per caller and per window; it is a brake, not a wall. */
+const WINDOW_MS = 10 * 60_000;
+const MAX_PER_WINDOW = 20;
+const MAX_BYTES_PER_WINDOW = 40 * 1024 * 1024;
+
+const usage = new Map();   // ip -> { first, count, bytes }
+
+function usageAllowed(ip, bytes) {
+  const now = Date.now();
+  const seen = usage.get(ip);
+  if (!seen || now - seen.first > WINDOW_MS) return true;
+  return seen.count < MAX_PER_WINDOW && seen.bytes + bytes <= MAX_BYTES_PER_WINDOW;
+}
+
+function noteUsage(ip, bytes) {
+  const now = Date.now();
+  const seen = usage.get(ip);
+  if (!seen || now - seen.first > WINDOW_MS) usage.set(ip, { first: now, count: 1, bytes });
+  else {
+    seen.count += 1;
+    seen.bytes += bytes;
+  }
+}
+
+const callerIp = (req) => String(req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+
+/* ── the migration the upload belongs to ────────────────────────────────── */
+
+const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
+/** `migrationTerms()` — the selector of the vault view. */
+const MIGRATION_TERMS_SELECTOR = '0xb07b077a';
+
+const isAddress = (value) => /^0x[0-9a-fA-F]{40}$/.test(String(value || ''));
+
+/**
+ * The fee slot recipient of a vault — the old creator.
+ *
+ * The endpoint stays free of dependencies, so the call is made with plain
+ * JSON-RPC and the static tuple is read from the answer.
+ */
+async function vaultCreator(vault) {
+  const res = await fetch(RPC, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_call',
+      params: [{ to: vault, data: MIGRATION_TERMS_SELECTOR }, 'latest'],
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = await res.json().catch(() => ({}));
+  const hex = String(json?.result || '');
+  if (!hex.startsWith('0x') || hex.length < 2 + 64 * 6) return null;
+  // the tuple is (oldToken, taxBps, feeSlotRecipient, feeSlotAdmin, minSupplyBps, deadline)
+  return '0x' + hex.slice(2 + 64 * 2 + 24, 2 + 64 * 3).toLowerCase();
+}
 
 function decodeBase64(value) {
   const raw = String(value || '');
@@ -208,8 +273,46 @@ export default async function handler(req, res) {
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
   const { filename, contentType, dataBase64, json } = body;
 
+  const ip = callerIp(req);
+  const roughSize = json
+    ? Buffer.byteLength(JSON.stringify(json))
+    : Math.ceil(String(dataBase64 || '').length * 0.75);
+  if (!usageAllowed(ip, roughSize)) {
+    res.status(429).json({ error: 'too much uploading — try again in a few minutes' });
+    return;
+  }
+
+  // The pinning spends the project's quota, so it is tied to a migration: the
+  // vault has to carry terms on chain and the creator has to be the old
+  // creator of that migration.
+  const vault = String(body.vault || '').trim();
+  const creator = String(body.creator || '').trim();
+  if (!isAddress(vault) || !isAddress(creator)) {
+    res.status(400).json({ error: 'the upload needs the migration vault and the creator' });
+    return;
+  }
+  try {
+    const onChain = await vaultCreator(vault);
+    if (!onChain) {
+      res.status(403).json({ error: 'that vault has no migration terms on chain yet' });
+      return;
+    }
+    if (onChain !== creator.toLowerCase()) {
+      res.status(403).json({ error: 'the creator does not match the migration on chain' });
+      return;
+    }
+  } catch (error) {
+    res.status(502).json({ error: `could not read the migration: ${String(error.message || error)}` });
+    return;
+  }
+
   // ── the metadata JSON ──
   if (json && typeof json === 'object') {
+    const size = Buffer.byteLength(JSON.stringify(json));
+    if (size > MAX_JSON_BYTES) {
+      res.status(413).json({ error: `the metadata is ${size} bytes — the limit is ${MAX_JSON_BYTES}` });
+      return;
+    }
     try {
       const pinned = (await pinJsonWithPinata(json)) || (await pinJsonWithIpfsNode(json));
       if (!pinned) {
@@ -219,6 +322,7 @@ export default async function handler(req, res) {
         });
         return;
       }
+      noteUsage(ip, size);
       res.status(200).json(pinned);
     } catch (error) {
       res.status(502).json({ error: String(error.message || error) });
@@ -246,7 +350,8 @@ export default async function handler(req, res) {
     return;
   }
 
-  const file = { filename: String(filename || 'image.png'), contentType: contentType || 'image/png', buffer };
+  const safeName = String(filename || 'image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'image.png';
+  const file = { filename: safeName, contentType: contentType || 'image/png', buffer };
   try {
     const pinned = (await pinFileWithPinata(file)) || (await pinWithIpfsNode(file));
     if (!pinned) {
@@ -256,6 +361,7 @@ export default async function handler(req, res) {
       });
       return;
     }
+    noteUsage(ip, buffer.length);
     res.status(200).json(pinned);
   } catch (error) {
     res.status(502).json({ error: String(error.message || error), hint: error.hint });

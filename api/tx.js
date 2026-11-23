@@ -461,15 +461,45 @@ const ACTIONS = {
     };
   },
 
-  async approve({ token, spender, amount }) {
+  async approve({ token, spender, amount, from }) {
     if (!isAddress(token)) throw badRequest('token must be an address');
     if (!isAddress(spender)) throw badRequest('spender must be an address');
+    // the spender has to be a migration vault of our factory — the endpoint
+    // must not be an oracle for approvals to arbitrary contracts
+    const factory = factoryAddress();
+    if (!isAddress(factory)) {
+      const error = new Error('no vault factory configured');
+      error.status = 501;
+      throw error;
+    }
+    const code = await client.getCode({ address: spender });
+    if (!code || code === '0x') throw badRequest('the spender has no contract on Base');
+    const deployer = await client.readContract({
+      address: spender, abi: VAULT_ABI, functionName: 'deployer',
+    });
+    if (deployer.toLowerCase() !== factory.toLowerCase()) {
+      throw badRequest('the spender has to be a migration vault of this factory');
+    }
+    // and the amount cannot be more than the holder has
+    let value;
+    try {
+      value = BigInt(amount || 0);
+    } catch {
+      throw badRequest('amount must be a whole number');
+    }
+    if (value <= 0n) throw badRequest('amount must be greater than zero');
+    if (isAddress(from)) {
+      const balance = await client.readContract({
+        address: token, abi: ERC20_ABI, functionName: 'balanceOf', args: [from],
+      });
+      if (value > balance) throw badRequest('the amount is more than the balance');
+    }
     return {
       to: token,
       data: encodeFunctionData({
         abi: ERC20_ABI,
         functionName: 'approve',
-        args: [spender, BigInt(amount)],
+        args: [spender, value],
       }),
       value: '0',
       label: 'Approve the vault to take the tokens',

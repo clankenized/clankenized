@@ -4,7 +4,7 @@
  * with viem and the wallet sends it. That keeps one implementation of the ABI
  * and means a change in the contract shows up in one place.
  */
-import { wallet } from './wallet.js';
+import { wallet, isBase } from './wallet.js';
 
 const jsonHeaders = { 'content-type': 'application/json' };
 
@@ -89,6 +89,9 @@ const toHex = (value) => {
 export async function sendTx(action, params = {}) {
   if (!wallet.provider) throw new Error('No wallet found.');
   if (!wallet.address) throw new Error('Connect the wallet first.');
+  // everything happens on Base — a transaction on the wrong chain would
+  // approve the wrong token and never reach the vault
+  if (!isBase()) throw new Error('Switch to Base (8453) first.');
 
   const tx = await buildTx(action, params);
   const request = {
@@ -96,6 +99,7 @@ export async function sendTx(action, params = {}) {
     to: tx.to,
     data: tx.data,
     value: toHex(tx.value || 0),
+    chainId: '0x2105',
   };
 
   const hash = await wallet.provider.request({

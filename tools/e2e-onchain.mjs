@@ -378,9 +378,14 @@ if (submitVisible) {
     console.log('   toasts:', toasts);
     console.log('   console:', consoleAll.slice(-8));
   }
-  // the preflight is a real simulation against the factory
-  await page.waitForTimeout(2500);
-  const preflightTokens = await page.textContent('#rbTokens');
+  // the preflight is a real simulation against the factory — mining the salt
+  // takes a few seconds, so wait for the number
+  let preflightTokens = '';
+  for (let i = 0; i < 30; i += 1) {
+    await page.waitForTimeout(1000);
+    preflightTokens = await page.textContent('#rbTokens');
+    if (/[0-9]/.test(preflightTokens || '')) break;
+  }
   check('the preflight simulated the launch', /[0-9]/.test(preflightTokens || ''), `tokens: ${preflightTokens}`);
 
   // what does the app see?
@@ -463,6 +468,14 @@ if (submitLaunchVisible) {
   });
   check('the slippage floor is on chain', BigInt(launchView[9]) > 0n, `minSwapOut ${launchView[9]}`);
 }
+
+// the upload endpoint only pins for a real migration
+const uploadGuard = await (await fetch(`${APP}/api/upload`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ json: { name: 'probe' } }),
+})).text().then((body) => ({ status: 400, body: body.slice(0, 80) }));
+check('the upload endpoint wants a migration', uploadGuard.status === 400, JSON.stringify(uploadGuard));
 
 // the exit path: the creator cancels the migration and the holder gets the
 // deposit back

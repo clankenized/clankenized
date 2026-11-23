@@ -21,6 +21,19 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const fmt = (n, d = 2) => n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const short = (a) => a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-4) : a || '';
+/**
+ * Escape a value for the HTML.
+ *
+ * Some of the values on the screen come from outside the app: the symbol of
+ * the old token is whatever its contract returns, the name of an installed
+ * wallet comes from the extension. They are never trusted.
+ */
+const esc = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
 /** Wei as ETH, with the small numbers readable. */
 const ethOf = (wei) => {
   try {
@@ -310,7 +323,7 @@ function renderVault(error) {
   if (!el) return;
 
   if (error) {
-    el.innerHTML = `<span class="check bad"><span>✕</span></span> The vault factory is not reachable — ${error}`;
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The vault factory is not reachable — ${esc(error)}`;
     return;
   }
 
@@ -321,7 +334,7 @@ function renderVault(error) {
   }
   if (idEl) idEl.textContent = v.id ? `${v.id.slice(0, 10)}…${v.id.slice(-6)}` : '—';
   if (addrEl) {
-    addrEl.innerHTML = `<a href="${explorerAddress(v.address)}" target="_blank" rel="noopener" class="mono">${v.address}</a>`;
+    addrEl.innerHTML = `<a href="${esc(explorerAddress(v.address))}" target="_blank" rel="noopener" class="mono">${esc(v.address)}</a>`;
   }
 
   const chain = state.chain;
@@ -343,7 +356,7 @@ function renderVault(error) {
   if (linkEl) {
     const link = shareLink();
     linkEl.innerHTML = link
-      ? `<a href="${link}" class="mono">${link}</a>`
+      ? `<a href="${esc(link)}" class="mono">${esc(link)}</a>`
       : '—';
   }
   const copyBtn = $('#btnCopyLink');
@@ -605,12 +618,18 @@ async function handleImage(file) {
     const res = await fetch('/api/upload', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ filename: file.name, contentType: file.type, dataBase64 }),
+      body: JSON.stringify({
+        filename: file.name,
+        contentType: file.type,
+        dataBase64,
+        vault: state.vault.address,
+        creator: state.token.creator,
+      }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json.hint ? `${json.error} — ${json.hint}` : json.error || `upload failed (${res.status})`);
     $('#metaImageUri').value = json.uri;
-    $('#uploadStatus').innerHTML = `pinned · <b class="mono">${json.uri}</b>`;
+    $('#uploadStatus').innerHTML = `pinned · <b class="mono">${esc(json.uri)}</b>`;
     state.signed = null;
     renderTerms();
     toast('Image pinned', 'ok');
@@ -683,7 +702,7 @@ function renderTerms() {
 
   $('#minSupplyReadout').innerHTML = supply === 0n
     ? 'The old token supply could not be read — enter the minimum in tokens instead once the supply is known.'
-    : `<b>${pct}%</b> of ${fmtNumber(shown)} ${state.token.symbol || 'tokens'} (supply ${fmtNumber(Number(supply) / 10 ** decimals)}). The vault snapshots the supply when the terms are submitted, so it cannot be inflated later.`;
+    : `<b>${pct}%</b> of ${fmtNumber(shown)} ${esc(state.token.symbol || 'tokens')} (supply ${fmtNumber(Number(supply) / 10 ** decimals)}). The vault snapshots the supply when the terms are submitted, so it cannot be inflated later.`;
   $('#deadlineReadout').innerHTML = deadline && dl && !isNaN(dl)
     ? `<b>${formatUtc(deadline)}</b> — that is ${dl.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })} in your own timezone.`
     : 'Pick a date and time in UTC.';
@@ -713,13 +732,13 @@ function renderSignStatus() {
     el.innerHTML = '<span class="check bad"><span>✕</span></span> The old creator address is unknown — enter it in step 1.';
     btn.disabled = true;
   } else if (!wallet.address) {
-    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${short(creator)}</b>) to sign these terms.`;
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${esc(short(creator))}</b>) to sign these terms.`;
     btn.disabled = true;
   } else if (wallet.address.toLowerCase() !== creator.toLowerCase()) {
-    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${short(wallet.address)}</b>) is not the old creator (<b class="mono">${short(creator)}</b>). Only the creator can sign.`;
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${esc(short(wallet.address))}</b>) is not the old creator (<b class="mono">${esc(short(creator))}</b>). Only the creator can sign.`;
     btn.disabled = true;
   } else {
-    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${short(creator)}</b>) — ready to sign.`;
+    el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${esc(short(creator))}</b>) — ready to sign.`;
     btn.disabled = false;
   }
   if (!state.signed) {
@@ -738,7 +757,7 @@ $('#btnSignTerms').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address) return;
   try {
-    state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address);
+    state.signed = await signTerms(migrationMessage(), 'MigrationTerms', wallet.address, wallet.provider);
     renderTerms();
     toast('Migration terms signed by ' + short(creator), 'ok');
     await storeRecord('migration');
@@ -784,8 +803,8 @@ function renderLaunch() {
     if ($('#tlLaunch')) $('#tlLaunch').textContent = 'pending';
   } else {
     facts.innerHTML = `
-      <div class="kv"><span>New token</span><b class="mono accent">${p.token}</b></div>
-      <div class="kv"><span>Pool id</span><b class="mono">${short(p.poolId)}</b></div>
+      <div class="kv"><span>New token</span><b class="mono accent">${esc(p.token)}</b></div>
+      <div class="kv"><span>Pool id</span><b class="mono">${esc(short(p.poolId))}</b></div>
       <div class="kv"><span>Collected</span><b>${p.collectedEth} ETH</b></div>
       <div class="kv"><span>Commission (1%)</span><b>${p.commissionEth} ETH</b></div>
       <div class="kv"><span>Prebuy</span><b>${p.prebuyEth} ETH</b></div>
@@ -793,7 +812,7 @@ function renderLaunch() {
       <div class="kv"><span>vs pool start price</span><b>+${p.vsStartPricePct}%</b></div>
       <div class="kv"><span>Holders keep</span><b>${p.holdersKeepPct}% of fair value</b></div>
       <div class="kv"><span>Slippage floor (signed)</span><b>${ethOf(p.minSwapOut || '0')} ETH</b></div>
-      <div class="kv"><span>Creator salt</span><b class="mono">${short(p.creatorSalt)}</b></div>`;
+      <div class="kv"><span>Creator salt</span><b class="mono">${esc(short(p.creatorSalt))}</b></div>`;
     $('#sumNew').textContent = short(p.token);
     if ($('#resultName')) $('#resultName').textContent = `${$('#metaName').value.trim()} (${$('#metaSymbol').value.trim()})`;
     if ($('#resultAddr')) $('#resultAddr').textContent = p.token;
@@ -821,10 +840,10 @@ function renderLaunchSignStatus() {
     el.innerHTML = '<span class="check bad"><span>✕</span></span> The old creator address is unknown.';
     btn.disabled = true;
   } else if (!wallet.address) {
-    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${short(creator)}</b>) to sign the launch terms.`;
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> Connect the old creator's wallet (<b class="mono">${esc(short(creator))}</b>) to sign the launch terms.`;
     btn.disabled = true;
   } else if (wallet.address.toLowerCase() !== creator.toLowerCase()) {
-    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${short(wallet.address)}</b>) is not the old creator (<b class="mono">${short(creator)}</b>).`;
+    el.innerHTML = `<span class="check bad"><span>✕</span></span> The connected wallet (<b class="mono">${esc(short(wallet.address))}</b>) is not the old creator (<b class="mono">${esc(short(creator))}</b>).`;
     btn.disabled = true;
   } else {
     el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator — the launch terms are ready to sign.`;
@@ -914,7 +933,7 @@ $('#btnSignLaunch').addEventListener('click', async () => {
   const creator = state.token.creator;
   if (!creator || !wallet.address || !state.launch.prepared) return;
   try {
-    state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address);
+    state.launch.signed = await signTerms(launchMessage(), 'LaunchTerms', wallet.address, wallet.provider);
     renderLaunch();
     toast('Launch terms signed by ' + short(creator), 'ok');
     await storeRecord('launch');
@@ -963,7 +982,7 @@ function renderLaunchState() {
     if (submitBtn) submitBtn.hidden = true;
     if (runBtn) { runBtn.hidden = false; runBtn.disabled = false; }
   } else {
-    status.innerHTML = `<span class="check ok"><span>✔</span></span> The migration ran — the new token is <b class="mono">${chain.newToken}</b>.`;
+    status.innerHTML = `<span class="check ok"><span>✔</span></span> The migration ran — the new token is <b class="mono">${esc(chain.newToken)}</b>.`;
     if (submitBtn) submitBtn.hidden = true;
     if (runBtn) runBtn.hidden = true;
   }
@@ -1251,7 +1270,7 @@ function renderCollection() {
 
   if (vaultAddr) {
     vaultAddr.innerHTML = state.vault.address
-      ? `<a href="${explorerAddress(state.vault.address)}" target="_blank" rel="noopener" class="mono">${state.vault.address}</a>`
+      ? `<a href="${esc(explorerAddress(state.vault.address))}" target="_blank" rel="noopener" class="mono">${esc(state.vault.address)}</a>`
       : '—';
   }
 
@@ -1298,7 +1317,7 @@ function renderCollection() {
     } else {
       rows.innerHTML = `
         <tr>
-          <td class="mono">${wallet.address}</td>
+          <td class="mono">${esc(wallet.address)}</td>
           <td class="mono">${fmtNumber(asNumber(ownDeposit, decimals))}</td>
           <td>—</td>
           <td class="mono">${fmtNumber(asNumber(share, decimals))}</td>
@@ -1312,7 +1331,7 @@ function renderCollection() {
       claimRows.innerHTML = `<tr><td colspan="4" class="dim">${wallet.address ? 'Nothing to claim yet.' : 'Connect a wallet to claim.'}</td></tr>`;
     } else {
       claimRows.innerHTML = `
-        <tr><td class="mono">${wallet.address}</td>
+        <tr><td class="mono">${esc(wallet.address)}</td>
         <td class="mono">${fmtNumber(asNumber(ownDeposit, decimals))}</td>
         <td class="mono">${fmtNumber(asNumber(claimable, decimals))}</td>
         <td><button class="linkish" id="btnClaim">claim</button></td></tr>`;
@@ -1440,7 +1459,12 @@ async function depositTokens() {
   btn.disabled = true;
   btn.textContent = 'Approving…';
   try {
-    await sendTx('approve', { token: chain.oldToken, spender: state.vault.address, amount: raw.toString() });
+    await sendTx('approve', {
+      token: chain.oldToken,
+      spender: state.vault.address,
+      amount: raw.toString(),
+      from: wallet.address,
+    });
     btn.textContent = 'Depositing…';
     await sendTx('deposit', { vault: state.vault.address, amount: raw.toString() });
     toast('Deposit confirmed', 'ok');
@@ -1634,8 +1658,8 @@ function renderWallet() {
       list.innerHTML = found.map((w, i) => {
         const active = w.provider === wallet.provider;
         return `<button class="wallet-choice${active ? ' is-active' : ''}" data-wallet="${i}">`
-          + `${w.icon ? `<img src="${w.icon}" alt="" />` : ''}`
-          + `<span>${w.name}</span>${active ? '<b>active</b>' : ''}</button>`;
+          + `${w.icon ? `<img src="${esc(w.icon)}" alt="" />` : ''}`
+          + `<span>${esc(w.name)}</span>${active ? '<b>active</b>' : ''}</button>`;
       }).join('');
     } else {
       list.hidden = true;

@@ -197,6 +197,10 @@ export default async function handler(req, res) {
       const oldToken = String(body.oldToken || '').trim();
       const vault = String(body.vault || '').trim();
       const attempt = Number(body.attempt || 0);
+      if (!Number.isInteger(attempt) || attempt < 0 || attempt > 1000) {
+        res.status(400).json({ error: 'the attempt must be a number between 0 and 1000' });
+        return;
+      }
 
       if (!isAddress(oldToken) || !isAddress(vault)) {
         res.status(400).json({ error: 'oldToken and vault must be addresses' });

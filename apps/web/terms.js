@@ -127,12 +127,18 @@ export function buildTypedData(message, primaryType = 'MigrationTerms') {
   };
 }
 
-/** Ask the wallet to sign the terms. Returns the raw signature. */
-export async function signTerms(message, primaryType, account) {
-  const provider = window.ethereum;
-  if (!provider) throw new Error('No injected wallet found.');
+/**
+ * Ask the wallet to sign the terms. Returns the raw signature.
+ *
+ * The provider is the one the user picked, not whatever happens to be
+ * `window.ethereum` — with several wallets installed those are not the same
+ * one, and the signature would come from the wrong wallet.
+ */
+export async function signTerms(message, primaryType, account, provider) {
+  const walletProvider = provider || window.ethereum;
+  if (!walletProvider) throw new Error('No injected wallet found.');
   const payload = buildTypedData(message, primaryType);
-  const signature = await provider.request({
+  const signature = await walletProvider.request({
     method: 'eth_signTypedData_v4',
     params: [account, JSON.stringify(payload)],
   });

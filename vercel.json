@@ -13,8 +13,15 @@
     {
       "source": "/(.*)",
       "headers": [
+        {
+          "key": "content-security-policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        },
+        { "key": "x-frame-options", "value": "DENY" },
         { "key": "x-content-type-options", "value": "nosniff" },
-        { "key": "referrer-policy", "value": "strict-origin-when-cross-origin" }
+        { "key": "referrer-policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "strict-transport-security", "value": "max-age=63072000; includeSubDomains" },
+        { "key": "permissions-policy", "value": "camera=(), microphone=(), geolocation=(), interest-cohort=()" }
       ]
     }
   ]
