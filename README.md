@@ -185,7 +185,7 @@ and the wallet sends it. That keeps one implementation of the ABI.
 | `GET /api/quote?token=0x…&amount=…` | what the collected balance is worth in ETH — the basis for the slippage floor |
 | `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch (a slippage floor is required) |
 | `GET /api/prepare?…&preview=1` | the same simulation without a floor — the preflight, before anything is collected |
-| `POST /api/upload` | pin the image and the metadata JSON to IPFS |
+| `POST /api/upload` | pin the image and the metadata JSON to IPFS — only for a migration whose terms are on chain |
 
 ## The migration record
 
@@ -223,6 +223,15 @@ to the vault — the creator's signature is the permission, not their presence.
 5. the creator signs the launch terms, the app submits them;
 6. the keeper fetches the 0x quote, prepares the route and runs `execute()`;
 7. every holder pulls their share with `claim()`.
+
+## The security headers
+
+`vercel.json` sets a content security policy (the app only loads its own
+scripts and styles), `X-Frame-Options: DENY`, HSTS, `nosniff`, a referrer
+policy and a permissions policy. The app escapes every value that comes from
+outside it — the symbol of the old token is whatever its contract returns, the
+name of an installed wallet comes from the extension — and every transaction
+and signature is refused unless the wallet is on Base.
 
 ## Who holds what
 

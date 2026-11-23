@@ -110,7 +110,7 @@ const state = {
   launch: { salt: null, prepared: null, signed: null, quote: null, minSwapOut: '0' },
   preflight: null,         // the real simulation of the launch
   // the migration vault — one per migration, deployed with CREATE2
-  vault: { id: '', address: '', deployed: false, factory: '' },
+  vault: { id: '', address: '', deployed: false, factory: '', verified: false },
   // what the chain says about the vault
   chain: null,
   // the stored record of this migration, when it was loaded from the index
@@ -278,7 +278,8 @@ async function refreshMigration() {
     const m = await readMigration(oldToken, 0);
     const changed = state.vault.address
       && state.vault.address.toLowerCase() !== m.vault.toLowerCase();
-    state.vault = { id: m.id, address: m.vault, deployed: m.deployed, factory: m.factory };
+    // the vault comes from the factory, so it is the one the creator signs against
+    state.vault = { id: m.id, address: m.vault, deployed: m.deployed, factory: m.factory, verified: true };
     setVaultAddress(m.vault);
     if (changed) {
       // a different vault means a different domain: the signatures are void
@@ -430,7 +431,8 @@ async function loadMigration(id) {
     state.tax = Number(record.tax_bps || 0) / 100;
 
     setVaultAddress(record.vault);
-    state.vault = { id: record.id, address: record.vault, deployed: false, factory: '' };
+    // the record's vault was checked against the factory when it was stored
+    state.vault = { id: record.id, address: record.vault, deployed: false, factory: '', verified: true };
 
     $('#minSupplyPct').value = String(Number(record.min_supply_bps || 0) / 100);
     const deadline = unixToUtcInput(record.collection_deadline);
@@ -741,6 +743,10 @@ function renderSignStatus() {
     el.innerHTML = `<span class="check ok"><span>✔</span></span> Connected as the old creator (<b class="mono">${esc(short(creator))}</b>) — ready to sign.`;
     btn.disabled = false;
   }
+  if (!state.vault.verified) {
+    el.innerHTML = '<span class="check bad"><span>✕</span></span> The migration vault could not be confirmed with the factory — nothing is signed against an unverified address.';
+    btn.disabled = true;
+  }
   if (!state.signed) {
     copy.disabled = true;
     $('#signedPreview').hidden = true;
@@ -833,7 +839,10 @@ function renderLaunchSignStatus() {
   const creator = state.token.creator;
   el.hidden = false;
 
-  if (!state.launch.prepared) {
+  if (!state.vault.verified) {
+    el.innerHTML = '<span class="check bad"><span>✕</span></span> The migration vault could not be confirmed with the factory — nothing is signed against an unverified address.';
+    btn.disabled = true;
+  } else if (!state.launch.prepared) {
     el.innerHTML = '<span class="check info"><span>·</span></span> Prepare the launch first — that is what mines the salt and predicts the token address.';
     btn.disabled = true;
   } else if (!creator) {

@@ -407,7 +407,9 @@ await page.click('.step[data-step="4"]');
 await page.waitForTimeout(1200);
 await page.fill('#depositAmount', '1000000');
 await page.click('#btnDeposit');
-await page.waitForTimeout(4000);
+await page.waitForTimeout(6000);
+const depositToasts = await page.$$eval('.toast', (els) => els.map((e) => e.textContent));
+if (depositToasts.length) console.log('   deposit toasts:', depositToasts);
 const deposited = await publicClient.readContract({
   address: vault, abi: artifact('MigrationVault').abi, functionName: 'totalDeposited',
 });
