@@ -76,6 +76,7 @@ contract MigrationVault {
     error MinimumNotReached();
     error MetadataMismatch();
     error MigrationClosed();
+    error CollectionClosed();
     error MigrationCancelled();
     error AlreadyExecuted();
     error NotExecuted();
@@ -273,6 +274,11 @@ contract MigrationVault {
     function deposit(uint256 amount) external {
         if (!migrationTermsSet) revert TermsNotSubmitted();
         if (executed || cancelled) revert MigrationClosed();
+        // The collection closes with the launch terms: from that moment on the
+        // swap route is fixed, so the balance the route was built for must not
+        // change any more. A deposit now would leave tokens behind that the
+        // route never sells.
+        if (launchTermsSet) revert CollectionClosed();
         if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
         if (amount == 0) revert ZeroAmount();
 
@@ -368,6 +374,11 @@ contract MigrationVault {
 
         uint256 ethSwapped = address(this).balance - ethBefore;
         if (ethSwapped == 0) revert SwapFailed();
+
+        // the route has to sell the whole balance — the executor hands back
+        // whatever the route did not take, so a leftover means the route and
+        // the balance did not match. Better to revert than to strand tokens.
+        if (IERC20(oldToken).balanceOf(address(this)) != 0) revert SwapFailed();
 
         // 2. our commission comes off the top
         uint256 commission = (ethSwapped * commissionBps) / BPS;

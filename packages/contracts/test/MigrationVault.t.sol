@@ -253,6 +253,37 @@ contract MigrationVaultTest is Test {
         vault.submitLaunchTerms(terms, sig);
     }
 
+    /// @notice The collection closes with the launch terms: the route is fixed
+    ///         by then, so the balance it was built for must not change.
+    function test_RevertWhen_ADepositComesAfterTheLaunchTerms() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        vm.startPrank(holder);
+        oldToken.approve(address(vault), 1e18);
+        vm.expectRevert(MigrationVault.CollectionClosed.selector);
+        vault.deposit(1e18);
+        vm.stopPrank();
+    }
+
+    /// @notice A route that does not sell the whole balance must not strand
+    ///         the old tokens in the vault — the execution reverts instead.
+    function test_Execute_RevertsWhenTheRouteLeavesTokensBehind() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        // the route only sells half of the balance
+        executor.setSellBps(5_000);
+
+        vm.expectRevert(MigrationVault.SwapFailed.selector);
+        vault.execute();
+    }
+
     function test_RevertWhen_TheLaunchTermsChangeTheDeadline() public {
         uint64 deadline = uint64(block.timestamp + 1 days);
         _submitMigrationTerms(deadline);

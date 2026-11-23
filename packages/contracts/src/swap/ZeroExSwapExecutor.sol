@@ -98,6 +98,15 @@ contract ZeroExSwapExecutor is ISwapExecutor {
             IWETH(weth).withdraw(wethBalance);
         }
 
+        // 5b. whatever the route did not sell goes back to the vault — a route
+        //      that sells less than the balance must not strand the tokens.
+        //      This runs after the unwrap, so the bought WETH is never
+        //      mistaken for a leftover.
+        uint256 left = IERC20Minimal(tokenIn).balanceOf(address(this));
+        if (left > 0) {
+            IERC20Minimal(tokenIn).transfer(recipient, left);
+        }
+
         uint256 balance = address(this).balance;
         amountOut = balance;
 

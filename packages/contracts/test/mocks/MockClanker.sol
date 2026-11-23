@@ -80,9 +80,17 @@ contract MockClankerFactory is IClankerFactory {
 ///         pays out ETH at a fixed rate.
 contract MockSwapExecutor {
     uint256 public ethPerToken = 1e12; // 1 token -> 1e12 wei (a 1e-6 price)
+    /// @dev how much of the balance the route sells — below 10000 the rest is
+    ///      left behind, which is what a route that does not match the balance
+    ///      looks like
+    uint256 public sellBps = 10_000;
 
     function setEthPerToken(uint256 value) external {
         ethPerToken = value;
+    }
+
+    function setSellBps(uint256 value) external {
+        sellBps = value;
     }
 
     error BadPrice();
@@ -93,10 +101,11 @@ contract MockSwapExecutor {
         payable
         returns (uint256 amountOut)
     {
-        amountOut = (amountIn * ethPerToken) / 1e18;
+        uint256 sold = (amountIn * sellBps) / 10_000;
+        amountOut = (sold * ethPerToken) / 1e18;
         if (amountOut < minAmountOut) revert BadPrice();
 
-        (bool ok,) = tokenIn.call(abi.encodeWithSignature("transferFrom(address,address,uint256)", msg.sender, address(this), amountIn));
+        (bool ok,) = tokenIn.call(abi.encodeWithSignature("transferFrom(address,address,uint256)", msg.sender, address(this), sold));
         if (!ok) revert TransferFailed();
 
         (bool sent,) = payable(recipient).call{value: amountOut}("");
