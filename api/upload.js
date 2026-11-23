@@ -282,6 +282,12 @@ export default async function handler(req, res) {
     return;
   }
 
+  // the cheap checks first — the content type before the chain read
+  if (dataBase64 && contentType && !ALLOWED.includes(String(contentType).toLowerCase())) {
+    res.status(415).json({ error: `unsupported image type: ${contentType}` });
+    return;
+  }
+
   // The pinning spends the project's quota, so it is tied to a migration: the
   // vault has to carry terms on chain and the creator has to be the old
   // creator of that migration.
