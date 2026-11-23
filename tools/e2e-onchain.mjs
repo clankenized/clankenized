@@ -276,6 +276,24 @@ await page.route('**/api/receipt*', async (route) => {
   const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/receipt?hash=${hash}`);
   await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
 });
+// The 0x quote is a live call to the 0x API, which knows nothing about the
+// mock token on the local fork — the browser gets a fixed quote instead.
+await page.route('**/api/quote*', async (route) => {
+  await route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      sellToken: '0x0000000000000000000000000000000000000000',
+      sellAmount: '1',
+      buyAmount: '1000000000000000',
+      buyAmountEth: '0.001',
+      quoteSellAmount: '1',
+      target: '0x0000000000001fF3684f28c67538d4D072C22734',
+      taker: '0x0000000000000000000000000000000000000000',
+    }),
+  });
+});
+
 await page.route('**/api/block', async (route) => {
   const res = await fetch(`http://127.0.0.1:${WALLET_PORT}/block`);
   await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
@@ -419,6 +437,26 @@ if (submitLaunchVisible) {
     address: vault, abi: artifact('MigrationVault').abi, functionName: 'launchTermsSet',
   });
   check('the vault stored the launch terms', launchOnChain === true);
+
+  // the slippage floor has to be on chain — a zero would leave the holders'
+  // swap without any protection
+  const launchView = await publicClient.readContract({
+    address: vault,
+    abi: [{ type: 'function', name: 'launchTermsView', stateMutability: 'view', inputs: [], outputs: [
+      { name: 'oldToken', type: 'address' },
+      { name: 'tokenName', type: 'string' },
+      { name: 'tokenSymbol', type: 'string' },
+      { name: 'tokenContractURI', type: 'string' },
+      { name: 'metadataEditable', type: 'bool' },
+      { name: 'creatorSalt', type: 'bytes32' },
+      { name: 'quoteToken', type: 'address' },
+      { name: 'antiSnipeEnabled', type: 'bool' },
+      { name: 'collectionDeadline', type: 'uint64' },
+      { name: 'minSwapOut', type: 'uint256' },
+    ] }],
+    functionName: 'launchTermsView',
+  });
+  check('the slippage floor is on chain', BigInt(launchView[9]) > 0n, `minSwapOut ${launchView[9]}`);
 }
 
 // the holders open the link and get the migration
