@@ -65,6 +65,8 @@ Set `BASE_RPC_URL` to a keyed RPC before going live; the public endpoint rate-li
 |---|---|
 | `apps/web/` | frontend (static, no build step) |
 | `api/inspect.js` | serverless endpoint: reads a Base token live (metadata, supply, pool, Clanker fee slots) |
+| `api/quote.js` | serverless endpoint: the 0x quote for the holders' swap |
+| `api/zeroex.js` | the 0x Swap API client, shared by the quote and the keeper |
 | `api/upload.js` | serverless endpoint: pins the token image to IPFS (Pinata or a self-hosted node) |
 | `packages/contracts/` | verified Clanker v5 ABIs + Base address registry + policy notes |
 | `tools/dryrun-launch.mjs` | `eth_call` simulation of a full launch — no gas spent |
@@ -180,7 +182,8 @@ and the wallet sends it. That keeps one implementation of the ABI.
 | `GET /api/tx?op=balance&token=0x…&holder=0x…` | a token balance |
 | `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepDust`) |
 | `POST /api/keeper` | the keeper: 0x quote → `prepareSwap` → `execute` |
-| `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch |
+| `GET /api/quote?token=0x…&amount=…` | what the collected balance is worth in ETH — the basis for the slippage floor |
+| `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch (a slippage floor is required) |
 | `POST /api/upload` | pin the image and the metadata JSON to IPFS |
 
 ## The migration record
@@ -219,6 +222,19 @@ to the vault — the creator's signature is the permission, not their presence.
 5. the creator signs the launch terms, the app submits them;
 6. the keeper fetches the 0x quote, prepares the route and runs `execute()`;
 7. every holder pulls their share with `claim()`.
+
+## The keeper's guards
+
+The keeper holds a key, so it is careful about what it signs:
+
+- the vault has to be a vault of the configured `VaultFactory`
+  (`isMigrationVault`) — it never talks to a contract it cannot place;
+- every on-chain precondition (terms set, minimum reached, window open,
+  nothing executed) is checked **before** a transaction is sent, so a doomed
+  attempt costs no gas;
+- the quote has to meet the `minSwapOut` the creator signed and has to sell
+  exactly the balance of the vault;
+- the attempts are rate limited, per vault and per caller.
 
 ## Status
 
