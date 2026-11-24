@@ -400,15 +400,15 @@ The factory and the executor are deployed on Base:
 
 | contract | address |
 |---|---|
-| `VaultFactory` | `0x554BCA514fd60786DBC4dB06B61d6D2d5D084234` |
-| `ZeroExSwapExecutor` | `0xE419d12f73098714217c8E0faF01bD03c3c8D8b7` |
+| `VaultFactory` | `0x72EecB943F0B9F1E8fCd08755aBF47E331b1b34b` |
+| `ZeroExSwapExecutor` | `0xF69888E6045Da85140d6b199b5F2F0936b1Bd141` |
 
 Configuration they were deployed with:
 
 | argument | value |
 |---|---|
 | `clankerFactory_` | `0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0` |
-| `swapExecutor_` | `0xE419d12f73098714217c8E0faF01bD03c3c8D8b7` |
+| `swapExecutor_` | `0xF69888E6045Da85140d6b199b5F2F0936b1Bd141` |
 | `commissionRecipient_` | `0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057` |
 | `commissionBps_` | `100` (1%) |
 | `swapOperator_` | `0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057` (the keeper) |
