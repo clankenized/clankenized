@@ -102,16 +102,42 @@ export function sellAmountOf(quote) {
 /**
  * The problems the 0x API found with the quote.
  *
- * The balance and allowance issues are expected here: the executor holds no
- * tokens at quote time (it pulls them from the vault during the swap) and
- * approves the AllowanceHolder only then. Anything else means the route is
- * not good.
+ * The balance and the allowance issues are expected here: the executor holds
+ * no tokens at quote time (it pulls them from the vault during the swap) and
+ * approves the AllowanceHolder only then.
+ *
+ * `simulationIncomplete` is a warning for the same reason — the simulation
+ * cannot reproduce a trade whose taker holds nothing yet. The vault enforces
+ * the floor on chain, so a route that does not work reverts the transaction
+ * instead of losing money.
+ *
+ * Only a real problem blocks the swap: a route through a source we do not
+ * trust (`invalidSourcesPassed`) or any unknown issue with a value.
  */
 export function blockingIssues(quote) {
   const issues = quote?.issues;
   if (!issues || typeof issues !== 'object') return [];
-  const ignored = new Set(['balance', 'allowance']);
-  return Object.entries(issues).filter(([key]) => !ignored.has(key));
+  const ignored = new Set(['balance', 'allowance', 'simulationIncomplete']);
+  const blocking = [];
+  for (const [key, value] of Object.entries(issues)) {
+    if (ignored.has(key)) continue;
+    // false, null and an empty list mean "no problem"
+    if (value === false || value === null || value === undefined) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    blocking.push([key, value]);
+  }
+  return blocking;
+}
+
+/** The issues that are worth knowing about but do not block the swap. */
+export function quoteWarnings(quote) {
+  const issues = quote?.issues;
+  if (!issues || typeof issues !== 'object') return [];
+  const warnings = [];
+  if (issues.simulationIncomplete) {
+    warnings.push(['simulationIncomplete', issues.simulationIncomplete]);
+  }
+  return warnings;
 }
 
 /** Whether the quote is good enough to send on chain. */

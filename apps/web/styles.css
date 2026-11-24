@@ -189,6 +189,8 @@ html[data-theme="light"] .btn-primary { background: linear-gradient(180deg, #8b5
   padding: 16px 17px; margin-bottom: 14px;
 }
 .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: .09em; color: var(--dim); margin-bottom: 12px; font-weight: 700; }
+/* marks a card that shows the scenario slider, not the live quote */
+.card-tag { display: inline-block; margin-left: 8px; padding: 2px 7px; border: 1px dashed var(--line); border-radius: 999px; color: var(--dim); font-size: 10px; letter-spacing: .06em; vertical-align: 1px; }
 .card-foot { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
 
@@ -291,6 +293,14 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0 2p
 .slot-avatar.alt { background: color-mix(in srgb, var(--accent-2) 20%, var(--panel-2)); color: #c7c9ff; border-color: color-mix(in srgb, var(--accent-2) 30%, transparent); }
 
 /* ── preflight ────────────────────────────────────────── */
+/* the live quote — the real numbers, next to the scenario slider */
+.live-quote { background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 12px 14px; }
+.live-quote-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.live-quote-label { font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+.live-quote .prebuy-readout { margin-top: 10px; }
+.live-quote .prebuy-readout b { color: var(--text); }
+.scenario { border-top: 1px dashed var(--line-soft); margin-top: 16px; padding-top: 14px; }
+.scenario .field-label { color: var(--dim); }
 .prebuy-readout { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
 .prebuy-readout > div { background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 10px 12px; }
 .prebuy-readout span { display: block; color: var(--dim); font-size: 11.5px; }

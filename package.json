@@ -12,7 +12,8 @@
     "test:contracts": "cd packages/contracts && forge test",
     "build:contracts": "cd packages/contracts && forge build",
     "verify:signatures": "node packages/contracts/scripts/verify-frontend-signatures.mjs",
-    "test:eip712": "node tools/eip712-crosscheck.mjs"
+    "test:eip712": "node tools/eip712-crosscheck.mjs",
+    "test:zeroex": "node tools/test-zeroex-issues.mjs"
   },
   "engines": {
     "node": ">=20"

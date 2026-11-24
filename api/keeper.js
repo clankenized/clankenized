@@ -34,7 +34,7 @@ import { base } from 'viem/chains';
 import { VAULT_ABI } from './tx.js';
 import {
   fetchQuote, routeOf, valueOf, targetOf, buyAmountOf, sellAmountOf,
-  blockingIssues, ALLOWANCE_HOLDER,
+  blockingIssues, quoteWarnings, ALLOWANCE_HOLDER,
 } from './zeroex.js';
 
 const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
@@ -285,9 +285,13 @@ export default async function handler(req, res) {
     }
     const issues = blockingIssues(quote);
     if (issues.length) {
-      res.status(502).json({ error: 'the 0x API flagged the quote', issues });
+      res.status(502).json({
+        error: 'the 0x API flagged the quote',
+        issues: Object.fromEntries(issues),
+      });
       return;
     }
+    const warnings = quoteWarnings(quote);
 
     // the route has to sell exactly the deposited amount — a route that
     // sells less would leave tokens behind
@@ -362,6 +366,8 @@ export default async function handler(req, res) {
         minSwapOut: minSwapOut.toString(),
         allowanceTarget: quote.allowanceTarget,
         validUntil,
+        // the issues that did not block the swap — for the record
+        warnings: Object.fromEntries(warnings),
       },
       prepare: { hash: prepareHash },
       execute: { hash: executeHash, gasUsed: receipt.gasUsed.toString() },

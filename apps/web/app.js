@@ -112,6 +112,7 @@ const state = {
   imageFailed: false,
   launch: { salt: null, prepared: null, signed: null, quote: null, minSwapOut: '0' },
   preflight: null,         // the real simulation of the launch
+  quote: null,             // the live 0x quote of the collected balance
   // the migration vault — one per migration, deployed with CREATE2
   vault: { id: '', address: '', deployed: false, factory: '', verified: false },
   // what the chain says about the vault
@@ -326,6 +327,8 @@ async function refreshVaultState() {
     state.chain = await readState(state.vault.address, wallet.address || '');
     // the chain knows whether the vault is deployed
     state.vault.deployed = Boolean(state.chain.deployed);
+    // the collected balance is worth something only after the holders deposited
+    await refreshQuote();
     renderVault();
     renderTermsLock();
     renderCollection();
@@ -1163,6 +1166,12 @@ $('#btnPrepare').addEventListener('click', async () => {
     }
     state.launch.quote = quote;
     state.launch.minSwapOut = minSwapOut.toString();
+    // The launch is simulated with the value of the collected balance — the
+    // scenario slider is only a guess and must never set a floor.
+    const quotedEth = Number(quote.buyAmountEth || 0);
+    if (!(quotedEth > 0)) {
+      throw new Error('The quote did not produce a value — the pool may be too shallow to sell into.');
+    }
 
     const params = new URLSearchParams({
       name,
@@ -1175,7 +1184,7 @@ $('#btnPrepare').addEventListener('click', async () => {
       taxBps: String(Math.round(state.tax * 100)),
       feeRecipient: state.token.creator || '',
       feeAdmin: state.token.admin || '',
-      collected: String(state.gross),
+      collected: String(quotedEth),
       minSwapOut: minSwapOut.toString(),
       deadline: String(Math.floor(Date.now() / 1000) + 1200),
       vault: getVaultAddress(),
@@ -1409,6 +1418,72 @@ function renderPreflight() {
 
   renderChart(gross, keepPct(gross, state.tax));
   renderFlow(gross, commission, prebuy, tokens, p ? Number(p.holdersKeepPct || 0) : keepPct(gross, state.tax));
+
+  // The chart and the flow follow the slider — the scenario. When a live
+  // quote exists, the numbers on the screen are not the ones the migration
+  // will use, so the cards say so.
+  const live = state.quote ? Number(state.quote.buyAmountEth || 0) : null;
+  const scenario = Math.abs(live - gross) > 1e-9;
+  for (const id of ['#tagImpact', '#tagFlow']) {
+    const tag = $(id);
+    if (tag) tag.hidden = !(live !== null && scenario);
+  }
+}
+
+/**
+ * What the collected balance is worth right now.
+ *
+ * This is a real quote from 0x for the amount the vault actually holds — not
+ * the slider. The slider is a scenario; this is the number the migration
+ * works with.
+ */
+async function refreshQuote() {
+  const deposited = BigInt(state.chain?.deposited || '0');
+  if (deposited <= 0n) {
+    state.quote = null;
+    renderLiveQuote();
+    return null;
+  }
+  try {
+    state.quote = await readQuote(state.token.addr, deposited);
+  } catch (error) {
+    state.quote = null;
+    console.warn('[clankenized] the quote failed:', error.message);
+  }
+  renderLiveQuote();
+  return state.quote;
+}
+
+/** The live quote block — the real collected value and the prebuy it funds. */
+function renderLiveQuote() {
+  const tokensEl = $('#lqTokens');
+  if (!tokensEl) return;
+  const deposited = BigInt(state.chain?.deposited || '0');
+  const decimals = state.token.decimals || 18;
+  const symbol = state.token.symbol || 'tokens';
+  const q = state.quote;
+
+  if (!q) {
+    tokensEl.textContent = deposited > 0n
+      ? `${fmtNumber(asNumber(deposited, decimals))} ${symbol}`
+      : 'nothing collected yet';
+    $('#lqEth').textContent = '—';
+    $('#lqFee').textContent = '—';
+    $('#lqPrebuy').textContent = '—';
+    $('#lqNote').textContent = deposited > 0n
+      ? 'The quote failed — the preview below falls back to the scenario.'
+      : 'Nothing is collected yet, so there is nothing to quote. The preview below uses the scenario.';
+    return;
+  }
+
+  const eth = Number(q.buyAmountEth || 0);
+  const fee = eth * COMMISSION;
+  tokensEl.textContent = `${fmtNumber(asNumber(deposited, decimals))} ${symbol}`;
+  $('#lqEth').textContent = `${eth.toFixed(6)} ETH`;
+  $('#lqFee').textContent = `${fee.toFixed(6)} ETH`;
+  $('#lqPrebuy').textContent = `${(eth - fee).toFixed(6)} ETH`;
+  $('#lqNote').textContent =
+    'Quoted by 0x at this moment. The price moves — the keeper quotes again when it executes, and the vault refuses anything below the floor the creator signed.';
 }
 
 /** The simulation, debounced — the slider moves a lot. */

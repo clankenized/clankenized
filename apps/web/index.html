@@ -283,20 +283,38 @@
 
           <div class="card">
             <div class="card-title">Prefund the prebuy</div>
-            <label class="field-label" for="prebuyRange">Gross amount collected</label>
-            <input type="range" id="prebuyRange" min="0" max="1000" step="1" value="614" />
-            <div class="range-scale"><span>0.01 ETH</span><span id="prebuyMidLabel">0.1 ETH</span><span>5 ETH</span></div>
-            <div class="prebuy-readout">
-              <div><span>Gross</span><b id="rbGross">—</b></div>
-              <div><span>Commission 1%</span><b id="rbFee">—</b></div>
-              <div><span>Prebuy</span><b id="rbPrebuy">—</b></div>
-              <div><span>Tokens to holders</span><b id="rbTokens">—</b></div>
+
+            <div class="live-quote">
+              <div class="live-quote-head">
+                <span class="live-quote-label">Live quote</span>
+                <span class="hint">the collected balance, priced by 0x right now</span>
+              </div>
+              <div class="prebuy-readout">
+                <div><span>Collected</span><b id="lqTokens">—</b></div>
+                <div><span>Worth</span><b id="lqEth">—</b></div>
+                <div><span>Commission 1%</span><b id="lqFee">—</b></div>
+                <div><span>Prebuy</span><b id="lqPrebuy">—</b></div>
+              </div>
+              <p class="hint" id="lqNote">Nothing is collected yet, so there is nothing to quote.</p>
+            </div>
+
+            <div class="scenario">
+              <label class="field-label" for="prebuyRange">Scenario — if the collection is worth X ETH</label>
+              <input type="range" id="prebuyRange" min="0" max="1000" step="1" value="614" />
+              <div class="range-scale"><span>0.01 ETH</span><span id="prebuyMidLabel">0.1 ETH</span><span>5 ETH</span></div>
+              <div class="prebuy-readout">
+                <div><span>Gross</span><b id="rbGross">—</b></div>
+                <div><span>Commission 1%</span><b id="rbFee">—</b></div>
+                <div><span>Prebuy</span><b id="rbPrebuy">—</b></div>
+                <div><span>Tokens to holders</span><b id="rbTokens">—</b></div>
+              </div>
+              <p class="hint">A scenario, not a quote — the live numbers above are the ones that matter.</p>
             </div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">What holders actually get</div>
+          <div class="card-title">What holders actually get <span class="card-tag" id="tagImpact" hidden>scenario</span></div>
           <div class="impact">
             <div class="impact-chart" id="impactChart"></div>
             <div class="impact-side">
@@ -310,7 +328,7 @@
         </div>
 
         <div class="card">
-          <div class="card-title">Where every wei goes</div>
+          <div class="card-title">Where every wei goes <span class="card-tag" id="tagFlow" hidden>scenario</span></div>
           <div class="flow" id="flow"></div>
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnToStep4">Open the migration</button></div>
         </div>
