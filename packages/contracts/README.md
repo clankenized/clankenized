@@ -214,12 +214,21 @@ constructor(
 | `submitLaunchTerms(terms, signature)` | anyone, with the creator's signature | above the minimum |
 | `execute()` | anyone | above the minimum, before the deadline |
 | `claim()` | the holders | after the execution |
-| `sweepDust(to)` | the creator | the rounding dust, after the deadline |
+| `sweepEth(to)` | the creator | the ETH the vault holds, once the migration is over |
+| `setRewardRecipient(to)` | the creator | where the tax of the reward slot goes |
+| `setRewardAdmin(to)` | the creator | who administers the reward slot |
 
 `execute()` takes no arguments. Everything it uses comes from the two stored
 commitments, so whoever triggers it cannot change the tax, the fee slot, the
 minimum, the deadline, the token's identity, the salt, the route, the slippage
 guard or the distribution.
+
+The launch terms can be signed **again**: a 0x route is only good for a few
+minutes, and a one-shot signature would have bricked the migration once the
+route expired. On a second signature only the route may change — the identity
+of the token and the slippage floor stay exactly as the holders signed them
+(`_launchIdentityHash` covers everything but `routeData`). A second signature
+also invalidates the route the keeper had prepared.
 
 ## What the contract checks
 
@@ -248,7 +257,8 @@ share = totalDistributed * deposits[holder] / totalDeposited
 
 No merkle tree and no keeper: the numbers come out of the storage the vault
 already has, so nobody can hand the tokens to the wrong people. The division
-rounds down, and the dust goes to the creator with `sweepDust()` after the
+rounds down. The remainder is not swept: it is what the holders have not
+claimed yet, and they can claim for as long as they like.
 deadline.
 
 The transfers are tax-free — Clanker's `TaxLaunchToken._transfer` is a plain
@@ -352,7 +362,7 @@ POST /api/tx  { action, … }                         → { to, data, value }
 
 The `actions` are `deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`,
 `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute` and
-`sweepDust`.
+`sweepEth`.
 
 That keeps one implementation of the ABI, and the tests check it: the
 end-to-end test below sends the calldata this endpoint builds.

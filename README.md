@@ -180,7 +180,7 @@ and the wallet sends it. That keeps one implementation of the ABI.
 | `GET /api/tx?op=migration&oldToken=0x…` | the migration id and the vault address it will have |
 | `GET /api/tx?op=state&vault=0x…&holder=0x…` | the vault state: the terms, the collection, the launch, the claim |
 | `GET /api/tx?op=balance&token=0x…&holder=0x…` | a token balance |
-| `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepDust`, `proposeCreatorRightsTransfer`, `acceptCreatorRights`, `setCreatorFeeRecipient`) |
+| `POST /api/tx` | the unsigned transaction for a vault call (`deployMigration`, `submitMigrationTerms`, `submitLaunchTerms`, `deposit`, `claim`, `refund`, `cancel`, `approve`, `prepareSwap`, `execute`, `sweepEth`, `setRewardRecipient`, `setRewardAdmin`, `proposeCreatorRightsTransfer`, `acceptCreatorRights`, `setCreatorFeeRecipient`) |
 | `POST /api/keeper` | the keeper: 0x quote → `prepareSwap` → `execute` |
 | `GET /api/quote?token=0x…&amount=…` | what the collected balance is worth in ETH — the basis for the slippage floor |
 | `GET /api/prepare?…` | mine the salt, predict the token, simulate the launch (a slippage floor is required) |
