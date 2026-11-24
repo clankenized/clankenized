@@ -477,16 +477,13 @@ async function loadMigration(id) {
     state.tax = Number(record.tax_bps || 0) / 100;
 
     setVaultAddress(record.vault);
-    // the record's vault was checked against the factory when it was stored
-    state.vault = { id: record.id, address: record.vault, deployed: false, factory: '', verified: true };
+    // the record may still name the vault of an older factory — the vault
+    // always comes from the factory, and a signature is only valid for the
+    // vault it was made for
+    await refreshMigration();
 
-    $('#minSupplyPct').value = String(Number(record.min_supply_bps || 0) / 100);
-    const deadline = unixToUtcInput(record.collection_deadline);
-    if (deadline) $('#collectionDeadline').value = deadline;
-    $('#srcCreator').value = record.creator;
-    $('#srcAdmin').value = state.token.admin;
-
-    if (record.migration_terms) {
+    if (record.migration_terms
+      && String(record.vault).toLowerCase() === state.vault.address.toLowerCase()) {
       state.signed = {
         domain: { name: 'Clankenized', version: '1', chainId: 8453, verifyingContract: record.vault },
         types: typesFor('MigrationTerms'),
@@ -496,6 +493,12 @@ async function loadMigration(id) {
         signer: record.creator,
       };
     }
+    const deadline = unixToUtcInput(record.collection_deadline);
+    if (deadline) $('#collectionDeadline').value = deadline;
+    $('#srcCreator').value = record.creator;
+    $('#srcAdmin').value = state.token.admin;
+    $('#minSupplyPct').value = String(Number(record.min_supply_bps || 0) / 100);
+
     if (record.metadata) {
       const meta = record.metadata;
       if (meta.name) $('#metaName').value = meta.name;
