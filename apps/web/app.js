@@ -1622,6 +1622,10 @@ function renderCollection() {
       }
       const move = $('#btnMoveFeeRecipient');
       if (move) move.disabled = !isCreator;
+      const moveRecipient = $('#btnMoveRewardRecipient');
+      if (moveRecipient) moveRecipient.disabled = !isCreator;
+      const moveAdmin = $('#btnMoveRewardAdmin');
+      if (moveAdmin) moveAdmin.disabled = !isCreator;
       const hint = $('#rightsHint');
       if (hint) {
         hint.textContent = pending
@@ -1647,7 +1651,6 @@ function renderCollection() {
     exitCard.hidden = false;
     const refund = $('#btnRefund');
     const cancel = $('#btnCancel');
-    const sweep = $('#btnSweep');
     const sweepEth = $('#btnSweepEth');
     const hint = $('#exitHint');
     if (refund) {
@@ -1659,12 +1662,6 @@ function renderCollection() {
     if (cancel) {
       cancel.hidden = !isCreator || chain.executed || chain.cancelled;
       cancel.disabled = cancel.hidden;
-    }
-    if (sweep) {
-      // the dust is only swept after the deadline, and only by the creator
-      const dust = BigInt(chain.totalDistributed || '0') - BigInt(chain.totalClaimed || '0');
-      sweep.hidden = !isCreator || !chain.executed || !windowClosed || dust <= 0n;
-      sweep.disabled = sweep.hidden;
     }
     if (sweepEth) {
       // the ETH can leave once the migration is over — launched, cancelled or
@@ -1780,20 +1777,6 @@ async function cancelMigration() {
   }
 }
 
-async function sweepDust() {
-  const btn = $('#btnSweep');
-  const to = $('#srcCreator').value.trim() || wallet.address;
-  if (btn) btn.disabled = true;
-  try {
-    const { hash } = await sendTx('sweepDust', { vault: state.vault.address, to });
-    toast('The dust was swept — ' + hash.slice(0, 10) + '…', 'ok');
-    await refreshVaultState();
-  } catch (error) {
-    toast(error.message || 'The sweep failed', 'bad');
-    if (btn) btn.disabled = false;
-  }
-}
-
 async function sweepEth() {
   const btn = $('#btnSweepEth');
   const to = $('#srcCreator').value.trim() || wallet.address;
@@ -1810,7 +1793,6 @@ async function sweepEth() {
 
 $('#btnRefund')?.addEventListener('click', () => refundDeposit());
 $('#btnCancel')?.addEventListener('click', () => cancelMigration());
-$('#btnSweep')?.addEventListener('click', () => sweepDust());
 $('#btnSweepEth')?.addEventListener('click', () => sweepEth());
 
 /* ── the creator rights of the new token ──────────────────────────────── */
@@ -1867,6 +1849,40 @@ async function moveFeeRecipient() {
   }
 }
 
+async function moveRewardRecipient() {
+  const btn = $('#btnMoveRewardRecipient');
+  const to = $('#rewardNewRecipient').value.trim();
+  if (!to) return toast('Fill in the address that should receive the tax', 'bad');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('setRewardRecipient', { vault: state.vault.address, to });
+    toast('The reward recipient was moved — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The move failed', 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function moveRewardAdmin() {
+  const btn = $('#btnMoveRewardAdmin');
+  const to = $('#rewardNewAdmin').value.trim();
+  if (!to) return toast('Fill in the address that should administer the slot', 'bad');
+  if (btn) btn.disabled = true;
+  try {
+    const { hash } = await sendTx('setRewardAdmin', { vault: state.vault.address, to });
+    toast('The slot admin was moved — ' + hash.slice(0, 10) + '…', 'ok');
+    await refreshVaultState();
+  } catch (error) {
+    toast(error.message || 'The move failed', 'bad');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+$('#btnMoveRewardRecipient')?.addEventListener('click', () => moveRewardRecipient());
+$('#btnMoveRewardAdmin')?.addEventListener('click', () => moveRewardAdmin());
 $('#btnProposeRights')?.addEventListener('click', () => proposeCreatorRights());
 $('#btnAcceptRights')?.addEventListener('click', () => acceptCreatorRights());
 $('#btnMoveFeeRecipient')?.addEventListener('click', () => moveFeeRecipient());

@@ -118,8 +118,9 @@ const VAULT_ABI = [
   { type: 'function', name: 'claim', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'refund', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'cancel', stateMutability: 'nonpayable', inputs: [], outputs: [] },
-  { type: 'function', name: 'sweepDust', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
   { type: 'function', name: 'sweepEth', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
+  { type: 'function', name: 'setRewardRecipient', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
+  { type: 'function', name: 'setRewardAdmin', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }], outputs: [] },
   { type: 'function', name: 'prepareSwap', stateMutability: 'nonpayable', inputs: [
     { name: 'routeData', type: 'bytes' },
     { name: 'validUntil', type: 'uint256' },
@@ -547,14 +548,25 @@ const ACTIONS = {
     };
   },
 
-  async sweepDust({ vault, to }) {
+  async setRewardRecipient({ vault, to }) {
     if (!isAddress(vault)) throw badRequest('vault must be an address');
     if (!isAddress(to)) throw badRequest('to must be an address');
     return {
       to: vault,
-      data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'sweepDust', args: [to] }),
+      data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'setRewardRecipient', args: [to] }),
       value: '0',
-      label: 'Sweep the rounding dust',
+      label: 'Move the reward recipient',
+    };
+  },
+
+  async setRewardAdmin({ vault, to }) {
+    if (!isAddress(vault)) throw badRequest('vault must be an address');
+    if (!isAddress(to)) throw badRequest('to must be an address');
+    return {
+      to: vault,
+      data: encodeFunctionData({ abi: VAULT_ABI, functionName: 'setRewardAdmin', args: [to] }),
+      value: '0',
+      label: 'Hand the reward slot admin over',
     };
   },
 

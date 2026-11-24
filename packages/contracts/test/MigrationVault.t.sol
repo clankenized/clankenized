@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {MigrationVault} from "../src/MigrationVault.sol";
 import {VaultFactory} from "../src/VaultFactory.sol";
 import {MockERC20, MockNewToken} from "./mocks/MockTokens.sol";
-import {MockClankerFactory, MockSwapExecutor} from "./mocks/MockClanker.sol";
+import {MockClankerFactory, MockSwapExecutor, MockClankerHook } from "./mocks/MockClanker.sol";
 import {IClankerFactory} from "../src/interfaces/IClankerFactory.sol";
 
 contract MigrationVaultTest is Test {
@@ -37,6 +37,8 @@ contract MigrationVaultTest is Test {
         // one vault per migration, deployed by the factory
         vaultFactory = new VaultFactory(address(factory), address(executor), commission, 100, operator); // 1% commission
         vault = MigrationVault(payable(vaultFactory.deployMigration(migrationId)));
+        // the hook owns the fee slots of every pool
+        factory.setHook(new MockClankerHook());
 
         oldToken.mint(address(this), TOTAL_SUPPLY / 2);
         oldToken.mint(holder, TOTAL_SUPPLY / 2);
@@ -99,6 +101,10 @@ contract MigrationVaultTest is Test {
 
     function _submitLaunchTerms(uint64 deadline) internal {
         MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        vault.submitLaunchTerms(terms, _sign(creatorPk, vault.launchTermsDigest(terms)));
+    }
+
+    function _signAndSubmitLaunchTerms(MigrationVault.LaunchTerms memory terms, uint64 deadline) internal {
         vault.submitLaunchTerms(terms, _sign(creatorPk, vault.launchTermsDigest(terms)));
     }
 
@@ -517,7 +523,9 @@ contract MigrationVaultTest is Test {
         IClankerFactory.FeeSlotInput[] memory slots = factory.lastFeeSlots();
         assertEq(slots.length, 1);
         assertEq(slots[0].recipient, creator);
-        assertEq(slots[0].admin, admin);
+        // the vault administers the slot, so the creator can move it through
+        // the vault — and nobody else can
+        assertEq(slots[0].admin, address(vault));
         assertEq(slots[0].relativeWeightBps, 10_000);
         assertFalse(slots[0].isCreator);
         assertEq(creatorFeeRecipient, creator);
@@ -701,7 +709,11 @@ contract MigrationVaultTest is Test {
         vault.claim();
     }
 
-    function test_DustIsSweptToTheCreator() public {
+    /// @notice A holder that has not claimed yet keeps its share — the creator
+    ///         cannot take it. This is the reason the dust sweep is gone: the
+    ///         difference between the tokens bought and the tokens claimed is
+    ///         not dust, it is what the holders have not picked up yet.
+    function test_TheUnclaimedSharesStayWithTheHolders() public {
         uint64 deadline = uint64(block.timestamp + 1 days);
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
@@ -710,13 +722,127 @@ contract MigrationVaultTest is Test {
 
         vault.execute();
 
-        uint256 dust = vault.totalDistributed() - vault.totalClaimed();
+        uint256 share = vault.claimable(holder);
+        assertGt(share, 0);
 
-        vm.warp(deadline + 1);
+        // long after the deadline the holder can still pick it up
+        vm.warp(deadline + 30 days);
+        vm.prank(holder);
+        vault.claim();
+
+        assertEq(factory.newToken().balanceOf(holder), share);
+    }
+
+    /* ── the reward slot ──────────────────────────────────────────────── */
+
+    /// @notice The creator moves the tax to another address.
+    function test_TheCreatorCanMoveTheRewardRecipient() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        (address recipient,) = factory.hookContract().slot(vault.poolId(), 0);
+        assertEq(recipient, creator);
+
+        address to = makeAddr("treasury");
         vm.prank(creator);
-        vault.sweepDust(creator);
+        vault.setRewardRecipient(to);
 
-        assertEq(factory.newToken().balanceOf(creator), dust);
-        assertEq(vault.totalClaimed(), vault.totalDistributed());
+        (recipient,) = factory.hookContract().slot(vault.poolId(), 0);
+        assertEq(recipient, to);
+    }
+
+    /// @notice The creator hands the slot over to a multisig.
+    function test_TheCreatorCanMoveTheRewardAdmin() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        address multisig = makeAddr("multisig");
+        vm.prank(creator);
+        vault.setRewardAdmin(multisig);
+
+        (, address admin) = factory.hookContract().slot(vault.poolId(), 0);
+        assertEq(admin, multisig);
+    }
+
+    /// @notice Nobody else may touch the slot.
+    function test_RevertWhen_SomebodyElseMovesTheRewardSlot() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+        vault.execute();
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(MigrationVault.NotCreator.selector);
+        vault.setRewardRecipient(makeAddr("thief"));
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(MigrationVault.NotCreator.selector);
+        vault.setRewardAdmin(makeAddr("thief"));
+    }
+
+    /* ── the launch terms may be signed again ─────────────────────────── */
+
+    /// @notice A 0x route expires, so the creator signs the terms again with a
+    ///         fresh route — and nothing else changes.
+    function test_TheLaunchTermsCanBeSignedAgainWithAFreshRoute() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        bytes memory firstRoute = vault.launchRouteData();
+        assertGt(firstRoute.length, 0);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.routeData = bytes("0x123456");
+        _signAndSubmitLaunchTerms(terms, deadline);
+
+        assertEq(vault.launchRouteData(), bytes("0x123456"));
+        // the route the keeper had prepared belongs to the old terms
+        assertEq(vault.routePrepared(), false);
+    }
+
+    /// @notice Everything but the route stays as the holders signed it.
+    function test_RevertWhen_TheLaunchTermsAreSignedAgainWithAnotherIdentity() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.routeData = bytes("0x123456");
+        terms.tokenName = "Something else";
+        bytes memory signature = _sign(creatorPk, vault.launchTermsDigest(terms));
+        vm.expectRevert(MigrationVault.TermsMismatch.selector);
+        vault.submitLaunchTerms(terms, signature);
+    }
+
+    /// @notice The fee the protocol charges for the launch comes out of the
+    ///         swap — the vault never asks for more than it has.
+    function test_TheNativeLaunchFeeComesOutOfTheSwap() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        // the protocol starts charging for the launch
+        factory.setNativeLaunchFee(0.01 ether);
+
+        vault.execute();
+
+        // the launch happened and no ETH is left over in the vault
+        assertTrue(vault.executed());
+        assertEq(address(vault).balance, 0);
     }
 }

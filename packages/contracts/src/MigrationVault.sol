@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IClankerFactory} from "./interfaces/IClankerFactory.sol";
+import {IClankerHook} from "./interfaces/IClankerHook.sol";
 import {ISwapExecutor} from "./interfaces/ISwapExecutor.sol";
 
 /**
@@ -125,8 +126,9 @@ contract MigrationVault {
     );
     event Claimed(address indexed holder, uint256 amount);
     event SwapPrepared(address indexed by, uint256 validUntil);
-    event DustSwept(address indexed to, uint256 amount);
     event EthSwept(address indexed to, uint256 amount);
+    event RewardRecipientChanged(address indexed to);
+    event RewardAdminChanged(address indexed to);
     event CreatorRightsProposed(address indexed token, address indexed newCreator);
     event CreatorFeeRecipientChanged(address indexed token, address indexed newRecipient);
 
@@ -173,6 +175,9 @@ contract MigrationVault {
 
     LaunchTerms private launchTerms;
     bool public launchTermsSet;
+    /// @notice The launch terms without the route — what the holders signed up
+    ///         for. Only the route may be signed again.
+    bytes32 private launchIdentity;
 
     mapping(address => uint256) public deposits;
     uint256 public totalDeposited;
@@ -332,7 +337,6 @@ contract MigrationVault {
      */
     function submitLaunchTerms(LaunchTerms calldata terms, bytes calldata signature) external {
         if (!migrationTermsSet) revert TermsNotSubmitted();
-        if (launchTermsSet) revert AlreadySubmitted();
         if (executed || cancelled) revert MigrationClosed();
         if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
         if (totalDeposited < minCollected) revert MinimumNotReached();
@@ -344,6 +348,20 @@ contract MigrationVault {
         // way.
         if (terms.minSwapOut == 0) revert NoSlippageFloor();
         if (_recover(_launchTermsDigest(terms), signature) != migrationTerms.feeSlotRecipient) revert InvalidSignature();
+
+        bytes32 identity = _launchIdentityHash(terms);
+        if (launchTermsSet) {
+            // A 0x route is only good for a few minutes, so the creator has to
+            // be able to sign the terms again — but only the route may change.
+            // The identity of the token and the floor are what the holders
+            // signed up for, and they stay exactly as they were.
+            if (identity != launchIdentity) revert TermsMismatch();
+            // the route the keeper prepared belongs to the old terms
+            routePrepared = false;
+            preparedRouteValidUntil = 0;
+        } else {
+            launchIdentity = identity;
+        }
 
         launchTerms = terms;
         launchTermsSet = true;
@@ -392,6 +410,12 @@ contract MigrationVault {
         // 2. our commission comes off the top
         uint256 commission = (ethSwapped * commissionBps) / BPS;
         uint256 prebuy = ethSwapped - commission;
+        // The protocol charges a fee for the launch itself. It comes out of
+        // the same money — otherwise the launch would ask for more than the
+        // swap produced and the whole migration would revert.
+        uint256 nativeLaunchFee = IClankerFactory(clankerFactory).nativeLaunchFee();
+        if (prebuy < nativeLaunchFee) revert SwapFailed();
+        prebuy = prebuy - nativeLaunchFee;
         if (commission > 0) {
             (bool ok,) = payable(commissionRecipient).call{value: commission}("");
             if (!ok) revert TransferFailed();
@@ -406,7 +430,6 @@ contract MigrationVault {
             routeData: launchTerms.routeData
         });
 
-        uint256 nativeLaunchFee = IClankerFactory(clankerFactory).nativeLaunchFee();
         (address token, bytes32 pid, uint256 tokensBought) =
             IClankerFactory(clankerFactory).createLaunchAndBuy{value: prebuy + nativeLaunchFee}(params, buyParams);
 
@@ -442,22 +465,6 @@ contract MigrationVault {
     }
 
     /**
-     * @notice Send the rounding dust to the creator once the deadline passed.
-     * @dev The pro-rata division rounds down, so a few wei can be left over.
-     */
-    function sweepDust(address to) external {
-        if (!executed) revert NotExecuted();
-        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
-        if (block.timestamp <= migrationTerms.collectionDeadline) revert TooEarly();
-
-        uint256 dust = totalDistributed - totalClaimed;
-        if (dust == 0) revert NothingToClaim();
-        totalClaimed += dust;
-        _transfer(newToken, to, dust);
-        emit DustSwept(to, dust);
-    }
-
-    /**
      * @notice Send the ETH the vault holds to somebody.
      * @dev The vault takes ETH in — the swap unwraps into it, the keeper may
      * top it up for the launch fee — and the launch spends it again. Whatever
@@ -481,6 +488,35 @@ contract MigrationVault {
         (bool ok,) = payable(to).call{value: amount}("");
         if (!ok) revert TransferFailed();
         emit EthSwept(to, amount);
+    }
+
+    /**
+     * @notice Move the reward slot's recipient — where the tax goes.
+     * @dev The vault administers the slot, so the creator can move it here
+     *      and nobody else can. The creator is the one who signed the terms
+     *      that named the recipient in the first place.
+     * @param to The address that should receive the tax.
+     */
+    function setRewardRecipient(address to) external {
+        if (!executed) revert NotExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (to == address(0)) revert ZeroAddress();
+        IClankerHook(_hook()).updateFeeSlotRecipient(poolId, 0, to);
+        emit RewardRecipientChanged(to);
+    }
+
+    /**
+     * @notice Hand the reward slot's admin to somebody else.
+     * @dev The admin of a slot may change that slot's recipient — so this is
+     *      also the way to hand the whole slot over to a multisig.
+     * @param to The address that should become the admin.
+     */
+    function setRewardAdmin(address to) external {
+        if (!executed) revert NotExecuted();
+        if (msg.sender != migrationTerms.feeSlotRecipient) revert NotCreator();
+        if (to == address(0)) revert ZeroAddress();
+        IClankerHook(_hook()).updateFeeSlotAdmin(poolId, 0, to);
+        emit RewardAdminChanged(to);
     }
 
     /* ── the creator rights of the new token ─────────────────────────── */
@@ -581,6 +617,37 @@ contract MigrationVault {
 
     /* ── internals ────────────────────────────────────────────────────── */
 
+    /// @notice The Clanker hook that owns the fee slots.
+    function _hook() internal view returns (address) {
+        return IClankerFactory(clankerFactory).hook();
+    }
+
+    /**
+     * @notice The launch terms without the route.
+     * @dev A 0x route expires within minutes, so the creator has to be able to
+     *      sign the terms again with a fresh route. Everything else — the
+     *      identity of the token and the slippage floor — is what the holders
+     *      signed up for and must not change.
+     */
+    function _launchIdentityHash(LaunchTerms memory t) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                t.oldToken,
+                t.tokenName,
+                t.tokenSymbol,
+                t.tokenContractURI,
+                t.metadataEditable,
+                keccak256(abi.encode(t.metadataKeys)),
+                keccak256(abi.encode(t.metadataValues)),
+                t.creatorSalt,
+                t.quoteToken,
+                t.antiSnipeEnabled,
+                t.collectionDeadline,
+                t.minSwapOut
+            )
+        );
+    }
+
     function _buildLaunchParams() internal view returns (IClankerFactory.LaunchParams memory) {
         MigrationTerms storage m = migrationTerms;
         LaunchTerms storage l = launchTerms;
@@ -588,7 +655,10 @@ contract MigrationVault {
         IClankerFactory.FeeSlotInput[] memory feeSlots = new IClankerFactory.FeeSlotInput[](1);
         feeSlots[0] = IClankerFactory.FeeSlotInput({
             recipient: m.feeSlotRecipient,
-            admin: m.feeSlotAdmin,
+            // The vault administers the slot, so the creator can move the
+            // recipient and the admin through the vault — and nobody else
+            // can touch it.
+            admin: address(this),
             relativeWeightBps: 10_000,
             isCreator: false
         });

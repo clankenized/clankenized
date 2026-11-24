@@ -341,7 +341,6 @@
           <div class="card-foot">
             <button class="btn btn-primary btn-block" id="btnRefund" hidden>Refund my deposit</button>
             <button class="btn btn-ghost btn-block" id="btnCancel" hidden>Cancel the migration</button>
-            <button class="btn btn-ghost btn-block" id="btnSweep" hidden>Sweep the rounding dust</button>
             <button class="btn btn-ghost btn-block" id="btnSweepEth" hidden>Sweep the ETH the vault holds</button>
           </div>
           <p class="hint" id="exitHint"></p>
@@ -469,6 +468,16 @@
           <div class="input-row">
             <input class="input mono" id="rightsNewCreator" placeholder="0x…" spellcheck="false" />
             <button class="btn btn-primary" id="btnProposeRights">Propose</button>
+          </div>
+          <label class="field-label mt" for="rewardNewRecipient">Move the reward recipient to</label>
+          <div class="input-row">
+            <input class="input mono" id="rewardNewRecipient" placeholder="0x…" spellcheck="false" />
+            <button class="btn btn-primary" id="btnMoveRewardRecipient">Move</button>
+          </div>
+          <label class="field-label mt" for="rewardNewAdmin">Hand the slot admin to</label>
+          <div class="input-row">
+            <input class="input mono" id="rewardNewAdmin" placeholder="0x…" spellcheck="false" />
+            <button class="btn btn-primary" id="btnMoveRewardAdmin">Move</button>
           </div>
           <div class="card-foot">
             <button class="btn btn-ghost btn-block" id="btnAcceptRights" hidden>Accept the creator rights</button>

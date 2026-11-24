@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IClankerFactory} from "../../src/interfaces/IClankerFactory.sol";
+import {IClankerHook} from "../../src/interfaces/IClankerHook.sol";
 import {MockNewToken} from "./MockTokens.sol";
 
 /// @notice A stand-in for the Clanker v5 factory: it records what it was
@@ -22,6 +23,21 @@ contract MockClankerFactory is IClankerFactory {
     MockNewToken public newToken;
 
     error InsufficientValue();
+
+    /// @notice The hook that owns the fee slots.
+    MockClankerHook public hookContract;
+
+    function setNativeLaunchFee(uint256 fee) external {
+        nativeLaunchFee = fee;
+    }
+
+    function setHook(MockClankerHook hook_) external {
+        hookContract = hook_;
+    }
+
+    function hook() external view returns (address) {
+        return address(hookContract);
+    }
 
     /// @notice The creator rights of the last launch — the vault is the creator.
     function lastCreatorRights() external view returns (address) {
@@ -102,6 +118,50 @@ contract MockClankerFactory is IClankerFactory {
 
         token = address(newToken);
         poolId = keccak256(abi.encode(token, block.timestamp));
+
+        // the hook owns the fee slots — the launch created one
+        if (address(hookContract) != address(0) && launchParams.feeSlots.length > 0) {
+            hookContract.setSlot(
+                poolId, 0, launchParams.feeSlots[0].recipient, launchParams.feeSlots[0].admin
+            );
+        }
+    }
+}
+
+/// @notice A stand-in for the Clanker hook: it keeps the fee slots.
+contract MockClankerHook is IClankerHook {
+    struct Slot {
+        address recipient;
+        address admin;
+    }
+
+    mapping(bytes32 => Slot[]) public slots;
+
+    function setSlot(bytes32 poolId, uint256 index, address recipient, address admin) external {
+        Slot[] storage list = slots[poolId];
+        while (list.length <= index) {
+            list.push(Slot({recipient: address(0), admin: address(0)}));
+        }
+        list[index] = Slot({recipient: recipient, admin: admin});
+    }
+
+    /// @notice The auto-getter of a struct array omits the members, so the
+    ///         slot is read through this one.
+    function slot(bytes32 poolId, uint256 slotIndex) external view returns (address recipient, address admin) {
+        Slot storage s = slots[poolId][slotIndex];
+        return (s.recipient, s.admin);
+    }
+
+    function updateFeeSlotRecipient(bytes32 poolId, uint256 slotIndex, address newRecipient) external {
+        Slot storage slot = slots[poolId][slotIndex];
+        require(msg.sender == slot.admin, "not the slot admin");
+        slot.recipient = newRecipient;
+    }
+
+    function updateFeeSlotAdmin(bytes32 poolId, uint256 slotIndex, address newAdmin) external {
+        Slot storage slot = slots[poolId][slotIndex];
+        require(msg.sender == slot.admin, "not the slot admin");
+        slot.admin = newAdmin;
     }
 }
 

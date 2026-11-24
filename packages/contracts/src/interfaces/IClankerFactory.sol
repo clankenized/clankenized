@@ -56,6 +56,9 @@ interface IClankerFactory {
 
     function tokenDeployer() external view returns (address);
 
+    /// @notice The tax launch hook — it owns the fee slots of every pool.
+    function hook() external view returns (address);
+
     function createLaunchAndBuy(LaunchParams calldata launchParams, LaunchBuyParams calldata launchBuyParams)
         external
         payable
