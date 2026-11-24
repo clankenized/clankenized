@@ -36,7 +36,22 @@ const wanted = [
   'BASE_RPC_URL',
   'SUPABASE_URL',
   'SUPABASE_SERVICE_ROLE_KEY',
+  'CLANKENIZED_SUPABASE_URL',
+  'CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY',
 ];
+
+/**
+ * The Supabase values come from the project specific variables only.
+ *
+ * The generic SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY in a shell may belong
+ * to a different project — this app must never write into somebody else's
+ * database, so those names are only written when the Clankenized ones are
+ * present.
+ */
+const SUPABASE_VALUES = {
+  SUPABASE_URL: process.env.CLANKENIZED_SUPABASE_URL || '',
+  SUPABASE_SERVICE_ROLE_KEY: process.env.CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY || '',
+};
 
 const api = async (method, path, body) => {
   const res = await fetch(`https://api.vercel.com${path}`, {
@@ -60,7 +75,7 @@ const written = [];
 const skipped = [];
 
 for (const key of wanted) {
-  const value = process.env[key];
+  const value = key in SUPABASE_VALUES ? SUPABASE_VALUES[key] : process.env[key];
   if (!value) {
     if (existing.has(key)) skipped.push(`${key} (already set, no value in the environment)`);
     continue;

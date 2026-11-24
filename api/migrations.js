@@ -34,8 +34,15 @@ import { typesFor } from '../apps/web/terms.js';
 import { migrationIdFor } from './tx.js';
 
 const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
-const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SERVICE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+/* The Clankenized project — never another one. The generic names are only a
+ * fallback so a plain setup still works, but the project specific ones win:
+ * this app must never end up writing into somebody else's database. */
+const SUPABASE_URL = String(
+  process.env.CLANKENIZED_SUPABASE_URL || process.env.SUPABASE_URL || '',
+).replace(/\/$/, '');
+const SERVICE_KEY = String(
+  process.env.CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+);
 const TABLE = String(process.env.MIGRATIONS_TABLE || 'migrations');
 const CHAIN_ID = 8453;
 const DOMAIN_NAME = 'Clankenized';
@@ -59,7 +66,7 @@ function dbConfig() {
   if (!SUPABASE_URL || !SERVICE_KEY) {
     const error = new Error('the migration database is not configured');
     error.status = 501;
-    error.hint = 'set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment';
+    error.hint = 'set CLANKENIZED_SUPABASE_URL and CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY in the environment';
     return null;
   }
   return { url: `${SUPABASE_URL}/rest/v1/${TABLE}`, key: SERVICE_KEY };

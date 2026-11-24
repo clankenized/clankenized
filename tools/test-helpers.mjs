@@ -31,7 +31,12 @@ export const projectRef = (url) => String(url).replace(/^https?:\/\//, '').split
 export async function runSql(query, { pat, url }) {
   const res = await fetch(`https://api.supabase.com/v1/projects/${projectRef(url)}/database/query`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${pat}`, 'Content-Type': 'application/json' },
+    // the management API wants the personal access token in both headers
+    headers: {
+      apikey: pat,
+      Authorization: `Bearer ${pat}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({ query }),
   });
   const text = await res.text();

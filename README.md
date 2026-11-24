@@ -140,8 +140,9 @@ The frontend already builds, signs and exports both payloads
 | `IPFS_API_URL` (+ `IPFS_API_TOKEN`) | a self-hosted IPFS node instead of Pinata |
 | `VAULT_FACTORY_ADDRESS` | the VaultFactory on Base — `0x1B8Ef3F2F0c42bc340e617D4C28617b03407dE3E` |
 | `KEEPER_PRIVATE_KEY` | the swap operator key — the keeper prepares the route and runs the migration (it falls back to `CLANKENIZED_PK`) |
-| `SUPABASE_URL` | the Supabase project that holds the migration records |
-| `SUPABASE_SERVICE_ROLE_KEY` | the service role key — the only writer of the records table |
+| `CLANKENIZED_SUPABASE_URL` | the Supabase project that holds the migration records |
+| `CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY` | the service role key — the only writer of the records table |
+| `CLANKENIZED_SUPABASE_PAT` | the personal access token of that project — used by the tooling for the DDL |
 
 Nothing is pinned and no quote is fetched without them: the token launches
 without an image, and the creator can paste an existing `ipfs://` URI instead.

@@ -32,9 +32,11 @@ const RPC = process.env.RPC_URL || 'http://127.0.0.1:8545';
 let PORT = Number(process.env.PORT || 0);   // 0 = a free port, picked at startup
 let APP = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.SHOTS || '/workspace/shots';
-const SUPABASE_URL = String(process.env.SUPABASE_URL || '');
-const SERVICE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
-const PAT = process.env.SUPABASE_PAT || '';
+const SUPABASE_URL = String(process.env.CLANKENIZED_SUPABASE_URL || process.env.SUPABASE_URL || '');
+const SERVICE_KEY = String(process.env.CLANKENIZED_SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+// the personal access token of the Clankenized project — the generic one
+// belongs to another project and must not be used here
+const PAT = process.env.CLANKENIZED_SUPABASE_PAT || process.env.SUPABASE_PAT || '';
 const TABLE = process.env.MIGRATIONS_TABLE || 'clankenized_migrations_e2e';
 const WITH_DB = Boolean(SUPABASE_URL && SERVICE_KEY && PAT);
 
