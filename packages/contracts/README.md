@@ -400,7 +400,7 @@ The factory and the executor are deployed on Base:
 
 | contract | address |
 |---|---|
-| `VaultFactory` | `0xd468D68D693D46FcA0CE54055cE712cb5D8E82f1` |
+| `VaultFactory` | `0x554BCA514fd60786DBC4dB06B61d6D2d5D084234` |
 | `ZeroExSwapExecutor` | `0xE419d12f73098714217c8E0faF01bD03c3c8D8b7` |
 
 Configuration they were deployed with:

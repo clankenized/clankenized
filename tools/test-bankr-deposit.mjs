@@ -12,7 +12,7 @@ import { base } from 'viem/chains';
 import { readFileSync } from 'node:fs';
 
 const RPC = process.env.RPC_URL || 'http://127.0.0.1:8545';
-const FACTORY = process.env.VAULT_FACTORY_ADDRESS || '0xd468D68D693D46FcA0CE54055cE712cb5D8E82f1';
+const FACTORY = process.env.VAULT_FACTORY_ADDRESS || '0x554BCA514fd60786DBC4dB06B61d6D2d5D084234';
 const TOKEN = process.env.TEST_TOKEN || '0x9f81d8Ec693F00f66Eb82a6e6170d8708F645BA3';
 /** The address that holds the tokens after the launch. */
 const HOLDER = process.env.TEST_HOLDER || '0x660eAaEdEBc968f8f3694354FA8EC0b4c5Ba8D12';
