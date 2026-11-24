@@ -24,7 +24,7 @@
     "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3"
   },
   "clankenized": {
-    "vaultFactory": "0x72EecB943F0B9F1E8fCd08755aBF47E331b1b34b",
+    "vaultFactory": "0x1B8Ef3F2F0c42bc340e617D4C28617b03407dE3E",
     "swapExecutor": "0xF69888E6045Da85140d6b199b5F2F0936b1Bd141",
     "commissionRecipient": "0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057",
     "commissionBps": 100,
