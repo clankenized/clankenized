@@ -223,7 +223,8 @@ to the vault — the creator's signature is the permission, not their presence.
 3. anyone deploys the vault (`deployMigration`) and submits the signed terms;
 4. the holders approve the vault once and deposit their old tokens;
 5. the creator signs the launch terms, the app submits them;
-6. the keeper fetches the 0x quote, prepares the route and runs `execute()`;
+6. the keeper fetches the 0x quote, prepares the route and runs `execute()` — only the
+   keeper and the old creator may call it, and it takes no value;
 7. every holder pulls their share with `claim()`.
 
 ## The security headers

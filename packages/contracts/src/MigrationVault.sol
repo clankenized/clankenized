@@ -102,6 +102,7 @@ contract MigrationVault {
     error NothingToClaim();
     error NothingToRefund();
     error NotCreator();
+    error NotExecutor();
     error NotFactory();
     error SwapFailed();
     error RouteNotPrepared();
@@ -425,12 +426,20 @@ contract MigrationVault {
      * @notice Swap the collection, launch the new token with one prebuy and
      *         open the distribution.
      * @dev No free parameters and no value — everything comes from the stored
-     *      commitments. Anybody may call it; it can only happen once the
-     *      terms are in place, the minimum is reached and the deadline has
+     *      commitments. Only the keeper and the creator may call it: the
+     *      creator decides when the migration runs (and can still cancel it),
+     *      the keeper runs it on the creator's behalf. It can only happen once
+     *      the terms are in place, the minimum is reached and the deadline has
      *      not passed.
      */
     function execute() external payable {
         if (!migrationTermsSet || !launchTermsSet) revert TermsNotSubmitted();
+        // The creator and the keeper may run the migration. Nobody else: the
+        // execution is the one moment where the holders' money turns into the
+        // new token, and the creator signed up for it.
+        if (msg.sender != swapOperator && msg.sender != migrationTerms.feeSlotRecipient) {
+            revert NotExecutor();
+        }
         if (executed) revert AlreadyExecuted();
         if (cancelled) revert MigrationCancelled();
         if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();

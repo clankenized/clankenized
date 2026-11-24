@@ -125,6 +125,7 @@ deposit(amount)                          the holders opt in (approve + deposit)
 submitLaunchTerms(terms, signature)      the creator signs; only above the minimum
         ↓
 execute()                                swap → launch + prebuy → the distribution opens
+                                         (the keeper or the creator calls it)
         ↓
 claim()                                  every holder pulls their pro-rata share
 ```

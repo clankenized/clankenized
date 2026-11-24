@@ -12,7 +12,8 @@ token and pays out the distribution.
   refused, the deposit has to arrive whole;
 - the swap is delegated to a `swapExecutor` contract, so the vault never talks to a DEX and the
   route (aggregator or a direct Uniswap v4 / Aerodrome router) stays a deployment decision;
-- `execute()` swaps the whole balance in one swap, takes our 1% and calls `createLaunchAndBuy`
+- `execute()` swaps the whole balance in one swap, takes our 1% and calls `createLaunchAndBuy`.
+  Only the keeper and the old creator may call it — the creator decides when it runs
   with the prebuy — the same call the dry-run tool simulates;
 - the bought tokens stay in the vault and every holder pulls their share:
   `share = totalDistributed * deposit / totalDeposited`.

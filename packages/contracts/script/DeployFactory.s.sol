@@ -20,7 +20,7 @@ contract DeployFactory is Script {
     /// @notice The Clanker v5 factory on Base.
     address constant CLANKER_FACTORY = 0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0;
     /// @notice The shared swap executor that is already deployed.
-    address constant SWAP_EXECUTOR = 0xE419d12f73098714217c8E0faF01bD03c3c8D8b7;
+    address constant SWAP_EXECUTOR = 0xF69888E6045Da85140d6b199b5F2F0936b1Bd141;
     /// @notice Our cut in basis points (100 = 1%).
     uint16 constant COMMISSION_BPS = 100;
 

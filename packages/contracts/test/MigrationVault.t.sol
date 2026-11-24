@@ -154,6 +154,13 @@ contract MigrationVaultTest is Test {
         vault.submitLaunchTerms(terms, _sign(creatorPk, vault.launchTermsDigest(terms)));
     }
 
+    /// @dev The keeper runs the migration — only the keeper and the creator
+    ///      may call execute().
+    function _execute() internal {
+        vm.prank(operator);
+        vault.execute();
+    }
+
     function _prepareRoute() internal {
         vm.prank(operator);
         vault.prepareSwap(hex"1234", block.timestamp + 5 minutes);
@@ -334,7 +341,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         // the vault is the creator
         assertEq(factory.lastCreatorRights(), address(vault));
@@ -358,7 +365,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(MigrationVault.NotCreator.selector);
@@ -373,7 +380,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         address to = makeAddr("multisig");
         vm.prank(creator);
@@ -404,7 +411,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         vm.deal(address(vault), 2 ether);
         address to = makeAddr("treasury");
@@ -481,7 +488,7 @@ contract MigrationVaultTest is Test {
         executor.setSellBps(5_000);
 
         vm.expectRevert(MigrationVault.SwapFailed.selector);
-        vault.execute();
+        _execute();
     }
 
     function test_RevertWhen_TheLaunchTermsChangeTheDeadline() public {
@@ -517,7 +524,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         assertTrue(vault.executed());
         assertEq(vault.newToken(), address(factory.newToken()));
@@ -543,7 +550,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         (
             address launchCreator,
@@ -614,7 +621,7 @@ contract MigrationVaultTest is Test {
         // migration can never be executed
         assertFalse(vault.launchTermsSet());
         vm.expectRevert(MigrationVault.TermsNotSubmitted.selector);
-        vault.execute();
+        _execute();
     }
 
     function test_Execute_CannotRunTwice() public {
@@ -624,10 +631,10 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         vm.expectRevert(MigrationVault.AlreadyExecuted.selector);
-        vault.execute();
+        _execute();
     }
 
     function test_Execute_RevertsAfterTheDeadline() public {
@@ -639,7 +646,7 @@ contract MigrationVaultTest is Test {
         vm.warp(deadline + 1);
 
         vm.expectRevert(MigrationVault.DeadlinePassed.selector);
-        vault.execute();
+        _execute();
     }
 
     /* ── the swap route ───────────────────────────────────────────────── */
@@ -686,7 +693,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
 
         vm.expectRevert(MigrationVault.RouteNotPrepared.selector);
-        vault.execute();
+        _execute();
     }
 
     function test_RevertWhen_TheRouteHasExpired() public {
@@ -699,7 +706,39 @@ contract MigrationVaultTest is Test {
         vm.warp(block.timestamp + 6 minutes);
 
         vm.expectRevert(MigrationVault.RouteExpired.selector);
+        _execute();
+    }
+
+
+    /* ── who may run the migration ───────────────────────────────────── */
+
+    /// @notice Only the keeper and the creator may execute — the execution is
+    ///         the moment the holders' money turns into the new token.
+    function test_RevertWhen_SomebodyElseExecutesTheMigration() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(MigrationVault.NotExecutor.selector);
         vault.execute();
+    }
+
+    /// @notice The creator may run it themselves — the keeper is only there
+    ///         to run it on the creator's behalf.
+    function test_TheCreatorCanRunTheMigration() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        vm.prank(creator);
+        vault.execute();
+
+        assertTrue(vault.executed());
     }
 
     /* ── the distribution ─────────────────────────────────────────────── */
@@ -715,7 +754,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         uint256 total = vault.totalDistributed();
         vm.prank(holder);
@@ -735,7 +774,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         vm.prank(holder);
         vault.claim();
@@ -766,7 +805,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         uint256 share = vault.claimable(holder);
         assertGt(share, 0);
@@ -788,7 +827,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         (address recipient,) = factory.hookContract().slot(vault.poolId(), 0);
         assertEq(recipient, creator);
@@ -808,7 +847,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         address multisig = makeAddr("multisig");
         vm.prank(creator);
@@ -825,7 +864,7 @@ contract MigrationVaultTest is Test {
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
         _prepareRoute();
-        vault.execute();
+        _execute();
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(MigrationVault.NotCreator.selector);
@@ -848,7 +887,8 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vm.deal(address(this), 1 ether);
+        vm.deal(operator, 1 ether);
+        vm.prank(operator);
         vm.expectRevert(MigrationVault.UnexpectedValue.selector);
         vault.execute{value: 1 wei}();
     }
@@ -863,7 +903,7 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
         _prepareRoute();
 
-        vault.execute();
+        _execute();
 
         assertEq(address(vault).balance, 0);
     }
@@ -1049,7 +1089,7 @@ contract MigrationVaultTest is Test {
         _prepareRoute();
 
         vm.expectRevert(MigrationVault.LaunchVerificationFailed.selector);
-        vault.execute();
+        _execute();
     }
 
     /// @notice The prebuy has to buy at the rate the creator signed.
@@ -1065,7 +1105,7 @@ contract MigrationVaultTest is Test {
         _prepareRoute();
 
         vm.expectRevert(MigrationVault.PrebuyFloorNotMet.selector);
-        vault.execute();
+        _execute();
     }
 
     /* ── the deposited amount is what gets swapped ───────────────────── */
@@ -1082,7 +1122,7 @@ contract MigrationVaultTest is Test {
         // somebody sends a single wei to the vault
         oldToken.mint(address(vault), 1);
 
-        vault.execute();
+        _execute();
 
         assertTrue(vault.executed());
         // the donation is still there — it is nobody's money
@@ -1099,7 +1139,7 @@ contract MigrationVaultTest is Test {
 
         oldToken.mint(address(vault), 1e18);
 
-        vault.execute();
+        _execute();
 
         // the swap was worth the deposit only
         assertEq(commission.balance, (0.02 ether * 100) / 10_000);
@@ -1118,7 +1158,7 @@ contract MigrationVaultTest is Test {
         // the protocol starts charging for the launch
         factory.setNativeLaunchFee(0.01 ether);
 
-        vault.execute();
+        _execute();
 
         // the launch happened and no ETH is left over in the vault
         assertTrue(vault.executed());
