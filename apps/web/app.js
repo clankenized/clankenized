@@ -148,8 +148,13 @@ $('#btnToStep5').addEventListener('click', () => goStep(5));
 /* ── detection ─────────────────────────────────────────────────────── */
 const isAddr = (v) => /^0x[0-9a-fA-F]{40}$/.test(v);
 
-function renderDetected(t, meta) {
-  state.token = t;
+function renderDetected(t, meta, { keepIdentity = false } = {}) {
+  // The chain fills in the token — but for a stored migration the creator and
+  // the admin come from the record, not from a chain that cannot read them.
+  const identity = keepIdentity
+    ? { creator: state.token.creator, admin: state.token.admin }
+    : {};
+  state.token = { ...state.token, ...t, ...identity };
   $('#srcLogo').textContent = t.logo;
   $('#srcName').textContent = t.name;
   $('#srcAddr').textContent = t.addrShort;
@@ -161,8 +166,10 @@ function renderDetected(t, meta) {
   const locked = String(t.version || '').startsWith('Clanker');
   const creatorEl = $('#srcCreator');
   const adminEl = $('#srcAdmin');
-  creatorEl.value = t.creator && t.creator !== 'not found' && t.creator !== '—' ? t.creator : '';
-  adminEl.value = t.admin && t.admin !== 'not found' && t.admin !== '—' ? t.admin : '';
+  if (!keepIdentity) {
+    creatorEl.value = t.creator && t.creator !== 'not found' && t.creator !== '—' ? t.creator : '';
+    adminEl.value = t.admin && t.admin !== 'not found' && t.admin !== '—' ? t.admin : '';
+  }
   creatorEl.readOnly = locked;
   adminEl.readOnly = locked;
   $('#creatorHint').textContent = locked
@@ -173,8 +180,11 @@ function renderDetected(t, meta) {
   $('#sumLogo').textContent = t.logo;
   $('#sumName').textContent = t.name;
   $('#sumAddr').textContent = t.addrShort;
-  $('#slotRecipient').textContent = t.creator;
-  $('#slotAdmin').textContent = t.admin;
+  renderSummary();
+  if (!keepIdentity) {
+    $('#slotRecipient').textContent = t.creator;
+    $('#slotAdmin').textContent = t.admin;
+  }
   $('#checks').innerHTML = t.checks
     .map((c) => {
       if (c.info) return `<li class="check info"><span>\u00b7</span> ${c.label}</li>`;
@@ -187,24 +197,18 @@ function renderDetected(t, meta) {
   $('#detectStatus').textContent = meta.status;
 }
 
-async function detect() {
-  const raw = $('#tokenInput').value.trim();
-  const btn = $('#btnDetect');
-  if (!raw) {
-    $('#detectStatus').textContent = 'Paste the contract address of the token you want to migrate.';
-    return;
-  }
-  if (!isAddr(raw)) {
-    $('#detectStatus').textContent = 'That does not look like a contract address.';
-    return;
-  }
-  btn.disabled = true;
-  btn.textContent = 'Checking…';
-  $('#detectStatus').textContent = 'Reading Base mainnet…';
-  try {
-    const res = await fetch('/api/inspect?address=' + raw);
-    if (!res.ok) throw new Error('inspect failed ' + res.status);
-    const d = await res.json();
+/**
+ * Read the old token from Base.
+ *
+ * `keepIdentity` is for a stored migration: the creator, the admin and the
+ * name of the new token come from the record, not from the chain — the chain
+ * only fills in what the record does not know (the supply, the decimals, the
+ * pool).
+ */
+async function inspectToken(raw, { keepIdentity = false } = {}) {
+  const res = await fetch('/api/inspect?address=' + raw);
+  if (!res.ok) throw new Error('inspect failed ' + res.status);
+  const d = await res.json();
     const c = d.checks || {};
     const version = d.clankerVersion === 'v5' ? 'Clanker v5' : d.clankerVersion === 'v4' ? 'Clanker v4' : 'External token';
     const sell = d.sell || {};
@@ -245,17 +249,39 @@ async function detect() {
           ? { ok: true, label: 'Native Clanker token — creator and fee slot read from chain' }
           : { info: true, label: 'External token — the old creator and admin have to be entered by hand' },
       ],
-    }, { state: 'live data', live: true, status: 'Read live from Base mainnet.' });
+    }, { state: 'live data', live: true, status: 'Read live from Base mainnet.' }, { keepIdentity });
     state.token.addr = raw;
     state.token.supply = d.totalSupply || state.token.supply || '0';
     state.token.decimals = d.decimals ?? state.token.decimals ?? 18;
     state.token.symbol = d.symbol || state.token.symbol;
     state.token.name = d.name || state.token.name;
-    // carry the identity of the old token over to the new one
-    $('#metaName').value = d.name || '';
-    $('#metaSymbol').value = (d.symbol || '').toUpperCase().slice(0, 12);
-    syncCreatorAdmin();
+    if (!keepIdentity) {
+      // carry the identity of the old token over to the new one
+      $('#metaName').value = d.name || '';
+      $('#metaSymbol').value = (d.symbol || '').toUpperCase().slice(0, 12);
+      syncCreatorAdmin();
+    }
+    renderSummary();
     refreshMigration();
+    return d;
+}
+
+async function detect() {
+  const raw = $('#tokenInput').value.trim();
+  const btn = $('#btnDetect');
+  if (!raw) {
+    $('#detectStatus').textContent = 'Paste the contract address of the token you want to migrate.';
+    return;
+  }
+  if (!isAddr(raw)) {
+    $('#detectStatus').textContent = 'That does not look like a contract address.';
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  $('#detectStatus').textContent = 'Reading Base mainnet…';
+  try {
+    await inspectToken(raw);
   } catch (e) {
     $('#detectStatus').textContent = 'Live check unavailable (' + e.message + ') — the rest of the prototype still works.';
     renderDetected({
@@ -265,6 +291,7 @@ async function detect() {
       checks: [{ ok: false, label: 'No pool with liquidity found for this address on Base' }],
     }, { state: 'unverified', live: false, status: 'Could not read this address.' });
     state.token.addr = raw;
+    renderSummary();
     refreshMigration();
   } finally {
     btn.disabled = false;
@@ -515,6 +542,14 @@ async function loadMigration(id) {
     renderLaunch();
     renderVault();
     await refreshVaultState();
+    // the chain fills in what the record does not know — the supply, the
+    // decimals, the pool — and the summary shows the old token
+    try {
+      await inspectToken(record.old_token, { keepIdentity: true });
+    } catch (error) {
+      console.warn('[clankenized] the token could not be read:', error.message);
+    }
+    renderSummary();
     toast('Migration loaded — ' + short(record.old_token), 'ok');
   } catch (error) {
     console.warn('[clankenized] could not load the migration:', error.message);
@@ -614,6 +649,7 @@ function renderTax() {
   const t = state.tax;
   $('#taxValue').textContent = t + '%';
   $('#sumTax').textContent = t + '%';
+  renderSummary();
   const protocol = Math.max(0.5, Math.min(1, t * 0.1));
   const creator = t - protocol;
   $('#legendCreator').textContent = creator.toFixed(2) + '%';
@@ -929,6 +965,7 @@ function renderTerms() {
   const shown = Number(minTokens) / 10 ** decimals;
 
   $('#sumMin').textContent = `${pct}% of supply`;
+  renderSummary();
   $('#collectTarget').textContent = `${pct}% of supply`;
   $('#sumShare').textContent = 'pro-rata by deposit';
 
@@ -1047,6 +1084,44 @@ $('#btnCopyRequest').addEventListener('click', async () => {
     toast('Clipboard blocked — the request is shown below, copy it manually', 'bad');
   }
 });
+
+/**
+ * The migration summary.
+ *
+ * Everything in it is either a number the creator signs against or a fact
+ * from the chain. The ETH numbers come from the live 0x quote of the
+ * collected balance — never from the scenario slider, which is only a guess.
+ */
+function renderSummary() {
+  // the fee slot: the old creator receives the trading fee, the vault holds
+  // the slot until the creator moves it
+  const recipient = state.token.creator || '';
+  const vault = state.vault.address && state.vault.address !== VAULT_PLACEHOLDER ? state.vault.address : '';
+  $('#sumSlot').textContent = recipient ? short(recipient) : '—';
+  $('#sumSlotAdmin').textContent = vault ? short(vault) : '—';
+
+  // the live quote — what the collected balance is worth right now
+  const q = state.quote;
+  const collected = q && Number(q.buyAmountEth || 0) > 0 ? Number(q.buyAmountEth) : null;
+  const fee = collected !== null ? collected * COMMISSION : null;
+  const prebuy = collected !== null ? collected - fee : null;
+
+  $('#sumCollected').textContent = collected !== null ? `${collected.toFixed(6)} ETH` : '—';
+  $('#sumFee').textContent = fee !== null ? `1% · ${fee.toFixed(6)} ETH` : '1%';
+  $('#sumPrebuy').textContent = prebuy !== null ? `${prebuy.toFixed(6)} ETH` : '—';
+
+  const note = $('#sumNote');
+  if (note) {
+    if (collected === null) {
+      const deposited = BigInt(state.chain?.deposited || '0');
+      note.textContent = deposited > 0n
+        ? 'The quote failed — the numbers above stay empty until it works again.'
+        : 'Nothing is collected yet. The collected value and the prebuy appear once the holders deposit.';
+    } else {
+      note.textContent = `The collected balance is worth ${collected.toFixed(6)} ETH right now — the keeper quotes again when it runs, and the vault refuses anything below the floor the creator signed.`;
+    }
+  }
+}
 
 /* ── launch: metadata, prepare, sign ─────────────────────────────────── */
 function renderLaunch() {
@@ -1200,6 +1275,7 @@ $('#btnPrepare').addEventListener('click', async () => {
       $('#metaURI').value = json.tokenContractURI;
     }
     renderLaunch();
+    renderSummary();
     toast('Launch prepared — ' + json.token, 'ok');
   } catch (error) {
     toast(error.message || 'Could not prepare the launch', 'bad');
@@ -1395,7 +1471,6 @@ function renderPreflight() {
   $('#rbGross').textContent = gross.toFixed(4) + ' ETH';
   $('#rbFee').textContent = commission.toFixed(4) + ' ETH';
   $('#rbPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
-  $('#sumPrebuy').textContent = p ? Number(p.prebuyEth).toFixed(4) + ' ETH' : '—';
 
   // the raw number for the math, the formatted one for the screen
   const tokens = p ? Number(p.tokensBought || 0) : 0;
@@ -1412,8 +1487,9 @@ function renderPreflight() {
 
   state.prebuyTokens = tokens;
   renderCollection();
-  $('#sumNote').textContent = p
-    ? `Holders keep ${Number(p.holdersKeepPct || 0).toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`
+  // the scenario preview — the summary has its own, live, numbers
+  $('#scenarioNote').textContent = p
+    ? `Scenario: holders keep ${Number(p.holdersKeepPct || 0).toFixed(1)}% of fair value · ${impact} price impact · tax ${state.tax}% goes to the old creator.`
     : 'The simulation runs against the factory — a moment.';
 
   renderChart(gross, keepPct(gross, state.tax));
@@ -1422,7 +1498,7 @@ function renderPreflight() {
   // The chart and the flow follow the slider — the scenario. When a live
   // quote exists, the numbers on the screen are not the ones the migration
   // will use, so the cards say so.
-  const live = state.quote ? Number(state.quote.buyAmountEth || 0) : null;
+  const live = state.quote && Number(state.quote.buyAmountEth || 0) > 0 ? Number(state.quote.buyAmountEth) : null;
   const scenario = Math.abs(live - gross) > 1e-9;
   for (const id of ['#tagImpact', '#tagFlow']) {
     const tag = $(id);
@@ -1445,12 +1521,15 @@ async function refreshQuote() {
     return null;
   }
   try {
-    state.quote = await readQuote(state.token.addr, deposited);
+    const quote = await readQuote(state.token.addr, deposited);
+    // an answer without a value is not a quote
+    state.quote = quote && Number(quote.buyAmountEth || 0) > 0 ? quote : null;
   } catch (error) {
     state.quote = null;
     console.warn('[clankenized] the quote failed:', error.message);
   }
   renderLiveQuote();
+  renderSummary();
   return state.quote;
 }
 
@@ -1461,7 +1540,7 @@ function renderLiveQuote() {
   const deposited = BigInt(state.chain?.deposited || '0');
   const decimals = state.token.decimals || 18;
   const symbol = state.token.symbol || 'tokens';
-  const q = state.quote;
+  const q = state.quote && Number(state.quote.buyAmountEth || 0) > 0 ? state.quote : null;
 
   if (!q) {
     tokensEl.textContent = deposited > 0n

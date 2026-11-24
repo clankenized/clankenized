@@ -17,6 +17,7 @@ import vaultHandler from '../api/vault.js';
 import txHandler from '../api/tx.js';
 import keeperHandler from '../api/keeper.js';
 import migrationsHandler from '../api/migrations.js';
+import quoteHandler from '../api/quote.js';
 
 const API_ROUTES = {
   '/api/inspect': inspectHandler,
@@ -26,6 +27,7 @@ const API_ROUTES = {
   '/api/tx': txHandler,
   '/api/keeper': keeperHandler,
   '/api/migrations': migrationsHandler,
+  '/api/quote': quoteHandler,
 };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');
