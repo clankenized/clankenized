@@ -261,7 +261,6 @@ export default async function handler(req, res) {
     // Only the deposited amount is swapped. Anything else the vault holds is
     // a donation — it is nobody's money, and quoting the whole balance would
     // make the quote depend on a donation that may arrive at any time.
-    const deposited = await read('totalDeposited');
     if (deposited === 0n) {
       res.status(409).json({ error: 'nothing was deposited' });
       return;
