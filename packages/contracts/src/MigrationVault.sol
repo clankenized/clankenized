@@ -59,6 +59,23 @@ contract MigrationVault {
         uint64 collectionDeadline;
         bytes routeData;
         uint256 minSwapOut;
+        uint256 minPrebuyRate;
+    }
+
+    /**
+     * @notice One hop of the SwapX route — the launch buy route.
+     * @dev The layout is the one the SwapX router uses: a route is an array
+     *      of these, each hop describing a swap.
+     */
+    struct SwapDesc {
+        uint8 swapType;
+        address tokenIn;
+        address tokenOut;
+        address poolAddress;
+        uint24 fee;
+        int24 tickSpacing;
+        address hooks;
+        bytes hookData;
     }
 
     /* ── errors ───────────────────────────────────────────────────────── */
@@ -94,6 +111,10 @@ contract MigrationVault {
     error TransferFailed();
     error FeeOnTransferToken();
     error NoSlippageFloor();
+    error NoPrebuyFloor();
+    error InvalidLaunchRoute();
+    error PrebuyFloorNotMet();
+    error LaunchVerificationFailed();
     error NothingToTransfer();
 
     /* ── events ───────────────────────────────────────────────────────── */
@@ -140,7 +161,7 @@ contract MigrationVault {
         "MigrationTerms(address oldToken,uint16 taxBps,address feeSlotRecipient,address feeSlotAdmin,uint16 minSupplyBps,uint64 collectionDeadline)"
     );
     bytes32 private constant LAUNCH_TERMS_TYPEHASH = keccak256(
-        "LaunchTerms(address oldToken,string tokenName,string tokenSymbol,string tokenContractURI,bool metadataEditable,string[] metadataKeys,string[] metadataValues,bytes32 creatorSalt,address quoteToken,bool antiSnipeEnabled,uint64 collectionDeadline,bytes routeData,uint256 minSwapOut)"
+        "LaunchTerms(address oldToken,string tokenName,string tokenSymbol,string tokenContractURI,bool metadataEditable,string[] metadataKeys,string[] metadataValues,bytes32 creatorSalt,address quoteToken,bool antiSnipeEnabled,uint64 collectionDeadline,bytes routeData,uint256 minSwapOut,uint256 minPrebuyRate)"
     );
 
     string private constant EIP712_NAME = "Clankenized";
@@ -151,6 +172,11 @@ contract MigrationVault {
     uint256 private constant SHARE_SCALE = 100_000_000; // the factory splits the tax in 1e8 units (1e8 = 100%)
     uint16 private constant TAX_BPS_MIN = 100; // 1%
     uint16 private constant TAX_BPS_MAX = 1000; // 10%
+
+    /// @dev The SwapX swap type of a Uniswap v4 pool — the launch pool.
+    uint8 private constant SWAP_TYPE_V4 = 2;
+    /// @dev The prebuy rate is scaled by 1e18: token wei per wei of prebuy.
+    uint256 private constant RATE_SCALE = 1e18;
 
     /* ── immutable configuration ──────────────────────────────────────── */
 
@@ -347,14 +373,20 @@ contract MigrationVault {
         // ETH has no protection at all — the migration must not launch that
         // way.
         if (terms.minSwapOut == 0) revert NoSlippageFloor();
+        // The same for the prebuy: the holders' ETH buys the new token, and
+        // without a floor the launch could buy almost nothing with it.
+        if (terms.minPrebuyRate == 0) revert NoPrebuyFloor();
+        // The launch buy route is checked here, not only at the execution, so
+        // a broken route is caught while the creator can still fix it.
+        _checkLaunchRoute(terms.routeData);
         if (_recover(_launchTermsDigest(terms), signature) != migrationTerms.feeSlotRecipient) revert InvalidSignature();
 
         bytes32 identity = _launchIdentityHash(terms);
         if (launchTermsSet) {
-            // A 0x route is only good for a few minutes, so the creator has to
-            // be able to sign the terms again — but only the route may change.
-            // The identity of the token and the floor are what the holders
-            // signed up for, and they stay exactly as they were.
+            // The route and the identity of the token are what the holders
+            // signed up for — they stay exactly as they were. Only the prebuy
+            // floor may be signed again, so a launch that would have missed
+            // its floor can be re-signed with a lower one.
             if (identity != launchIdentity) revert TermsMismatch();
             // the route the keeper prepared belongs to the old terms
             routePrepared = false;
@@ -384,28 +416,40 @@ contract MigrationVault {
         if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
         if (totalDeposited < minCollected) revert MinimumNotReached();
 
-        // 1. one swap for the whole balance — one average price for everyone
+        // 1. one swap for the whole collection — one average price for everyone
         address oldToken = migrationTerms.oldToken;
         uint256 balance = IERC20(oldToken).balanceOf(address(this));
-        if (balance == 0) revert ZeroAmount();
+        // Only the deposited amount is swapped. Anything else the vault holds
+        // is a donation: it may not become a reason to fail the swap, and it
+        // is not the holders' money either.
+        uint256 toSell = totalDeposited;
+        if (toSell == 0) revert ZeroAmount();
+        if (balance < toSell) revert SwapFailed();
+        uint256 surplus = balance - toSell;
 
         if (!routePrepared) revert RouteNotPrepared();
         if (block.timestamp > preparedRouteValidUntil) revert RouteExpired();
         bytes memory route = preparedRoute;
         routePrepared = false; // one route per execution
 
-        IERC20(oldToken).approve(swapExecutor, balance);
+        // The launch buy route decides where the holders' money goes, so it is
+        // checked again here: it may not be anything but the plain buy in the
+        // new token's own launch pool.
+        bytes memory launchRoute = launchTerms.routeData;
+        SwapDesc[] memory descs = _checkLaunchRoute(launchRoute);
+
+        IERC20(oldToken).approve(swapExecutor, toSell);
         uint256 ethBefore = address(this).balance;
-        ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, balance, launchTerms.minSwapOut, address(this), route);
+        ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, toSell, launchTerms.minSwapOut, address(this), route);
         IERC20(oldToken).approve(swapExecutor, 0);
 
         uint256 ethSwapped = address(this).balance - ethBefore;
         if (ethSwapped == 0) revert SwapFailed();
 
-        // the route has to sell the whole balance — the executor hands back
-        // whatever the route did not take, so a leftover means the route and
-        // the balance did not match. Better to revert than to strand tokens.
-        if (IERC20(oldToken).balanceOf(address(this)) != 0) revert SwapFailed();
+        // the route has to sell the whole deposited amount — the executor hands
+        // back whatever the route did not take, so a leftover means the route
+        // and the balance did not match. Only a donation may be left behind.
+        if (IERC20(oldToken).balanceOf(address(this)) > surplus) revert SwapFailed();
 
         // 2. our commission comes off the top
         uint256 commission = (ethSwapped * commissionBps) / BPS;
@@ -423,15 +467,30 @@ contract MigrationVault {
 
         // 3. launch the new token and buy it in the same transaction
         IClankerFactory.LaunchParams memory params = _buildLaunchParams();
+        // the floor the creator signed: the prebuy has to buy at least this
+        // many token wei per wei of ETH, or the launch does not happen
+        uint256 minAmountOut = (prebuy * launchTerms.minPrebuyRate) / RATE_SCALE;
+        if (minAmountOut == 0) minAmountOut = 1; // the protocol refuses zero
         IClankerFactory.LaunchBuyParams memory buyParams = IClankerFactory.LaunchBuyParams({
             fundingToken: launchTerms.quoteToken,
             amountIn: prebuy,
-            minAmountOut: 1,
-            routeData: launchTerms.routeData
+            minAmountOut: minAmountOut,
+            routeData: launchRoute
         });
 
         (address token, bytes32 pid, uint256 tokensBought) =
             IClankerFactory(clankerFactory).createLaunchAndBuy{value: prebuy + nativeLaunchFee}(params, buyParams);
+
+        // 4. the launch has to be the one the terms describe — a factory that
+        //    handed out something else, or a route that bought something else,
+        //    would leave the holders with nothing
+        if (token == address(0)) revert LaunchVerificationFailed();
+        if (!IClankerFactory(clankerFactory).isLaunchToken(token)) revert LaunchVerificationFailed();
+        if (IClankerFactory(clankerFactory).currentCreatorOf(token) != address(this)) revert LaunchVerificationFailed();
+        if (descs[0].tokenOut != token) revert LaunchVerificationFailed();
+        if (IERC20(token).balanceOf(address(this)) < tokensBought) revert LaunchVerificationFailed();
+        // and the prebuy has to have bought at the rate the creator signed
+        if ((tokensBought * RATE_SCALE) / prebuy < launchTerms.minPrebuyRate) revert PrebuyFloorNotMet();
 
         newToken = token;
         poolId = pid;
@@ -566,7 +625,8 @@ contract MigrationVault {
             address quoteToken,
             bool antiSnipeEnabled,
             uint64 collectionDeadline,
-            uint256 minSwapOut
+            uint256 minSwapOut,
+            uint256 minPrebuyRate
         )
     {
         LaunchTerms storage t = launchTerms;
@@ -580,7 +640,8 @@ contract MigrationVault {
             t.quoteToken,
             t.antiSnipeEnabled,
             t.collectionDeadline,
-            t.minSwapOut
+            t.minSwapOut,
+            t.minPrebuyRate
         );
     }
 
@@ -623,11 +684,11 @@ contract MigrationVault {
     }
 
     /**
-     * @notice The launch terms without the route.
-     * @dev A 0x route expires within minutes, so the creator has to be able to
-     *      sign the terms again with a fresh route. Everything else — the
-     *      identity of the token and the slippage floor — is what the holders
-     *      signed up for and must not change.
+     * @notice The launch terms without the prebuy floor.
+     * @dev The identity of the token and the route are what the holders signed
+     *      up for: they stay exactly as they were, even when the creator signs
+     *      the terms again. Only the prebuy floor may change, so a launch that
+     *      would have missed its floor can still be re-signed.
      */
     function _launchIdentityHash(LaunchTerms memory t) internal pure returns (bytes32) {
         return keccak256(
@@ -643,9 +704,42 @@ contract MigrationVault {
                 t.quoteToken,
                 t.antiSnipeEnabled,
                 t.collectionDeadline,
+                keccak256(t.routeData),
                 t.minSwapOut
             )
         );
+    }
+
+    /**
+     * @notice Check that the launch buy route is the plain buy in the new
+     *         token's own launch pool.
+     * @dev The prebuy is the holders' money. A route with more than one hop
+     *      could send it through a venue the creator picks, so it is refused:
+     *      the route has to be the single native buy in the launch pool of the
+     *      token that is about to be created.
+     * @param routeData The route from the signed launch terms.
+     * @return descs The decoded route.
+     */
+    function _checkLaunchRoute(bytes memory routeData) internal view returns (SwapDesc[] memory descs) {
+        if (routeData.length == 0) revert InvalidLaunchRoute();
+        descs = abi.decode(routeData, (SwapDesc[]));
+        if (descs.length != 1) revert InvalidLaunchRoute();
+
+        SwapDesc memory desc = descs[0];
+        // the swap type of a Uniswap v4 pool
+        if (desc.swapType != SWAP_TYPE_V4) revert InvalidLaunchRoute();
+        // native ETH in, the new token out
+        if (desc.tokenIn != address(0)) revert InvalidLaunchRoute();
+        if (desc.tokenOut == address(0)) revert InvalidLaunchRoute();
+        // the launch pool is addressed through its key, not by address
+        if (desc.poolAddress != address(0)) revert InvalidLaunchRoute();
+        // the launch pool has no fee and the spacing of the factory
+        if (desc.fee != 0) revert InvalidLaunchRoute();
+        if (desc.tickSpacing != IClankerFactory(clankerFactory).tickSpacing()) revert InvalidLaunchRoute();
+        // and it runs on the Clanker hook
+        if (desc.hooks != IClankerFactory(clankerFactory).hook()) revert InvalidLaunchRoute();
+        // no hook data — the launch pool does not take any
+        if (desc.hookData.length != 0) revert InvalidLaunchRoute();
     }
 
     function _buildLaunchParams() internal view returns (IClankerFactory.LaunchParams memory) {
@@ -745,7 +839,8 @@ contract MigrationVault {
                 terms.antiSnipeEnabled,
                 terms.collectionDeadline,
                 keccak256(terms.routeData),
-                terms.minSwapOut
+                terms.minSwapOut,
+                terms.minPrebuyRate
             )
         );
         return keccak256(abi.encodePacked("\x19\x01", _domainSeparator(), structHash));

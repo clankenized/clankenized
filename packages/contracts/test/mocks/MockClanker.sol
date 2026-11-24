@@ -27,6 +27,9 @@ contract MockClankerFactory is IClankerFactory {
     /// @notice The hook that owns the fee slots.
     MockClankerHook public hookContract;
 
+    /// @notice The tick spacing every launch pool uses.
+    int24 public tickSpacing = 200;
+
     function setNativeLaunchFee(uint256 fee) external {
         nativeLaunchFee = fee;
     }
@@ -37,6 +40,15 @@ contract MockClankerFactory is IClankerFactory {
 
     function hook() external view returns (address) {
         return address(hookContract);
+    }
+
+    function isLaunchToken(address token) external view returns (bool) {
+        return token == address(newToken);
+    }
+
+    function currentCreatorOf(address token) external view returns (address) {
+        require(token == address(newToken), "not a launch token");
+        return rightsHolder;
     }
 
     /// @notice The creator rights of the last launch — the vault is the creator.

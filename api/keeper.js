@@ -14,7 +14,8 @@
  *   - every on-chain precondition is checked *before* a transaction is sent,
  *     so a doomed attempt costs no gas;
  *   - the quote has to meet the creator-signed slippage floor and has to sell
- *     exactly the balance of the vault;
+ *     exactly the deposited amount — a donation to the vault is nobody's
+ *     money and may never change the quote;
  *   - the attempts are rate limited, per vault and per caller.
  *
  * POST /api/keeper  { vault }
@@ -257,8 +258,21 @@ export default async function handler(req, res) {
       return;
     }
 
+    // Only the deposited amount is swapped. Anything else the vault holds is
+    // a donation — it is nobody's money, and quoting the whole balance would
+    // make the quote depend on a donation that may arrive at any time.
+    const deposited = await read('totalDeposited');
+    if (deposited === 0n) {
+      res.status(409).json({ error: 'nothing was deposited' });
+      return;
+    }
+    if (deposited > balance) {
+      res.status(409).json({ error: 'the vault holds less than was deposited' });
+      return;
+    }
+
     /* 3. the quote — it expires in seconds, so it is fetched right here */
-    const quote = await fetchQuote({ sellToken: oldToken, sellAmount: balance, taker: executor });
+    const quote = await fetchQuote({ sellToken: oldToken, sellAmount: deposited, taker: executor });
     const routeData = routeOf(quote);
     if (!isHex(routeData || '')) {
       res.status(502).json({ error: 'the 0x quote came back without calldata' });
@@ -276,14 +290,14 @@ export default async function handler(req, res) {
       return;
     }
 
-    // the route has to sell exactly the balance of the vault — a route that
+    // the route has to sell exactly the deposited amount — a route that
     // sells less would leave tokens behind
     const quotedSell = sellAmountOf(quote);
-    if (quotedSell !== 0n && quotedSell !== balance) {
+    if (quotedSell !== 0n && quotedSell !== deposited) {
       res.status(502).json({
-        error: 'the quote does not sell the whole balance',
+        error: 'the quote does not sell the whole deposit',
         quoted: quotedSell.toString(),
-        balance: balance.toString(),
+        deposited: deposited.toString(),
       });
       return;
     }

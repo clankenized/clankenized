@@ -197,6 +197,7 @@ const launchMessage = {
   collectionDeadline: deadline,
   routeData: '0x',
   minSwapOut: '0',
+  minPrebuyRate: '0',
 };
 const launchSignature = await creator.signTypedData({ domain, types: typesFor('LaunchTerms'), primaryType: 'LaunchTerms', message: launchMessage });
 const launch = await post({ id: migrationId, launchTerms: { message: launchMessage, signature: launchSignature } });

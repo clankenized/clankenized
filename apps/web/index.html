@@ -434,6 +434,10 @@
           <input class="input" id="slippagePct" type="number" min="0.5" max="50" step="0.5" value="5" />
           <p class="hint">The migration sells the collected tokens in one swap. The floor the creator signs is the quote minus this tolerance — the migration refuses to run below it.</p>
 
+          <label class="field-label mt" for="prebuyFloorPct">Tolerance on the prebuy floor</label>
+          <input class="input" id="prebuyFloorPct" type="number" min="0" max="90" step="5" value="25" />
+          <p class="hint">The prebuy buys the new token in its own launch pool. The floor the creator signs is the simulated rate minus this tolerance — if the launch would buy less, it does not happen at all.</p>
+
           <div class="card-foot"><button class="btn btn-primary btn-block" id="btnPrepare">Prepare the launch</button></div>
         </div>
 

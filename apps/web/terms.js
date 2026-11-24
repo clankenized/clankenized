@@ -65,6 +65,7 @@ export const TERM_TYPES = {
     { name: 'collectionDeadline', type: 'uint64' },
     { name: 'routeData', type: 'bytes' },
     { name: 'minSwapOut', type: 'uint256' },
+    { name: 'minPrebuyRate', type: 'uint256' },
   ],
 };
 

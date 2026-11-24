@@ -55,6 +55,7 @@ const LAUNCH_TERMS = [
   { name: 'collectionDeadline', type: 'uint64' },
   { name: 'routeData', type: 'bytes' },
   { name: 'minSwapOut', type: 'uint256' },
+  { name: 'minPrebuyRate', type: 'uint256' },
 ];
 
 const VAULT_ABI = [
@@ -105,6 +106,7 @@ const VAULT_ABI = [
     { name: 'antiSnipeEnabled', type: 'bool' },
     { name: 'collectionDeadline', type: 'uint64' },
     { name: 'minSwapOut', type: 'uint256' },
+    { name: 'minPrebuyRate', type: 'uint256' },
   ] },
   { type: 'function', name: 'submitMigrationTerms', stateMutability: 'nonpayable', inputs: [
     { name: 'terms', type: 'tuple', components: MIGRATION_TERMS },
@@ -208,6 +210,7 @@ function launchTermsStruct(message) {
     collectionDeadline: BigInt(message.collectionDeadline),
     routeData: message.routeData && message.routeData !== '0x' ? message.routeData : '0x',
     minSwapOut: BigInt(message.minSwapOut || 0),
+    minPrebuyRate: BigInt(message.minPrebuyRate || 0),
   };
 }
 
@@ -407,6 +410,7 @@ async function readState(vault, holder) {
       antiSnipeEnabled: launchTerms[7],
       collectionDeadline: Number(launchTerms[8]),
       minSwapOut: launchTerms[9].toString(),
+      minPrebuyRate: launchTerms[10].toString(),
     } : null,
   };
 }

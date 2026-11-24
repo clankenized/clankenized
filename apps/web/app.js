@@ -858,6 +858,39 @@ function migrationMessage() {
 }
 
 /* ── launch terms: signed just before the launch ─────────────────────── */
+
+/**
+ * The floor of the launch buy — the minimum number of new token wei the
+ * prebuy has to buy per wei of ETH.
+ *
+ * The simulation of the prepared launch gives the rate; the tolerance the
+ * creator picks is the margin on it. The vault refuses a launch that buys
+ * less than this, so a launch that would empty the holders' ETH into a bad
+ * price does not happen at all.
+ */
+function prebuyFloor() {
+  const p = state.launch.prepared;
+  if (!p || !p.prebuyRate) return '0';
+  try {
+    const tolerance = BigInt(Math.round(Number($('#prebuyFloorPct')?.value || 25) * 100));
+    const rate = BigInt(p.prebuyRate);
+    return ((rate * (10000n - tolerance)) / 10000n).toString();
+  } catch {
+    return '0';
+  }
+}
+
+/** The same floor as a readable number of new tokens per ETH. */
+function prebuyFloorPerEth() {
+  const floor = prebuyFloor();
+  if (!floor || floor === '0') return '0';
+  try {
+    return fmtNumber(Number(BigInt(floor)) / 1e18);
+  } catch {
+    return '0';
+  }
+}
+
 function launchMessage() {
   const entries = metaEntries();
   return {
@@ -874,6 +907,7 @@ function launchMessage() {
     collectionDeadline: utcToUnix($('#collectionDeadline').value),
     routeData: state.launch.prepared?.routeData || '0x',
     minSwapOut: state.launch.prepared?.minSwapOut || '0',
+    minPrebuyRate: prebuyFloor(),
   };
 }
 
@@ -1042,6 +1076,7 @@ function renderLaunch() {
       <div class="kv"><span>vs pool start price</span><b>+${p.vsStartPricePct}%</b></div>
       <div class="kv"><span>Holders keep</span><b>${p.holdersKeepPct}% of fair value</b></div>
       <div class="kv"><span>Slippage floor (signed)</span><b>${ethOf(p.minSwapOut || '0')} ETH</b></div>
+      <div class="kv"><span>Prebuy floor (signed)</span><b>${esc(prebuyFloorPerEth())} tokens / ETH</b></div>
       <div class="kv"><span>Creator salt</span><b class="mono">${esc(short(p.creatorSalt))}</b></div>`;
     $('#sumNew').textContent = short(p.token);
     if ($('#resultName')) $('#resultName').textContent = `${$('#metaName').value.trim()} (${$('#metaSymbol').value.trim()})`;

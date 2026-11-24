@@ -465,10 +465,12 @@ if (submitLaunchVisible) {
       { name: 'antiSnipeEnabled', type: 'bool' },
       { name: 'collectionDeadline', type: 'uint64' },
       { name: 'minSwapOut', type: 'uint256' },
+      { name: 'minPrebuyRate', type: 'uint256' },
     ] }],
     functionName: 'launchTermsView',
   });
   check('the slippage floor is on chain', BigInt(launchView[9]) > 0n, `minSwapOut ${launchView[9]}`);
+  check('the prebuy floor is on chain', BigInt(launchView[10]) > 0n, `minPrebuyRate ${launchView[10]}`);
 }
 
 // the upload endpoint only pins for a real migration

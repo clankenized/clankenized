@@ -76,15 +76,61 @@ contract MigrationVaultTest is Test {
             quoteToken: address(0),
             antiSnipeEnabled: false,
             collectionDeadline: deadline,
-            routeData: hex"1234",
-            minSwapOut: 1
+            routeData: _canonicalRoute(),
+            minSwapOut: 1,
+            // the mock buys 1,000,000 tokens per ETH — a tenth of that is a
+            // floor the launch can clear
+            minPrebuyRate: 1e23
         });
+    }
+
+    /// @dev The launch buy route the vault accepts: one hop, native ETH into
+    ///      the launch pool of the token that is about to be created.
+    function _canonicalRoute() internal view returns (bytes memory) {
+        return _route(address(factory.newToken()));
+    }
+
+    function _route(address tokenOut) internal view returns (bytes memory) {
+        return _customRoute(
+            2, address(0), tokenOut, address(0), 0, factory.tickSpacing(), address(factory.hookContract()), ""
+        );
+    }
+
+    function _customRoute(
+        uint8 swapType,
+        address tokenIn,
+        address tokenOut,
+        address poolAddress,
+        uint24 fee,
+        int24 tickSpacing,
+        address hooks,
+        bytes memory hookData
+    ) internal pure returns (bytes memory) {
+        MigrationVault.SwapDesc[] memory descs = new MigrationVault.SwapDesc[](1);
+        descs[0] = MigrationVault.SwapDesc({
+            swapType: swapType,
+            tokenIn: tokenIn,
+            tokenOut: tokenOut,
+            poolAddress: poolAddress,
+            fee: fee,
+            tickSpacing: tickSpacing,
+            hooks: hooks,
+            hookData: hookData
+        });
+        return abi.encode(descs);
     }
 
     /// @dev the launch terms without a slippage floor — the vault refuses them.
     function _launchTermsWithoutFloor(uint64 deadline) internal view returns (MigrationVault.LaunchTerms memory) {
         MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
         terms.minSwapOut = 0;
+        return terms;
+    }
+
+    /// @dev the launch terms without a prebuy floor — the vault refuses them.
+    function _launchTermsWithoutPrebuyFloor(uint64 deadline) internal view returns (MigrationVault.LaunchTerms memory) {
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.minPrebuyRate = 0;
         return terms;
     }
 
@@ -555,7 +601,7 @@ contract MigrationVaultTest is Test {
 
         // the buy is funded with the prebuy and uses the committed route
         assertEq(factory.lastAmountIn(), 0.02 ether - (0.02 ether * 100) / 10_000);
-        assertEq(factory.lastRouteData(), hex"1234");
+        assertEq(factory.lastRouteData(), _canonicalRoute());
         assertEq(factory.lastFundingToken(), address(0));
     }
 
@@ -792,27 +838,40 @@ contract MigrationVaultTest is Test {
 
     /* ── the launch terms may be signed again ─────────────────────────── */
 
-    /// @notice A 0x route expires, so the creator signs the terms again with a
-    ///         fresh route — and nothing else changes.
-    function test_TheLaunchTermsCanBeSignedAgainWithAFreshRoute() public {
+    /// @notice The prebuy floor is the one number that can go stale between
+    ///         the signing and the launch, so the creator may sign it again.
+    function test_TheLaunchTermsCanBeSignedAgainWithALowerPrebuyFloor() public {
         uint64 deadline = uint64(block.timestamp + 1 days);
         _submitMigrationTerms(deadline);
         _deposit(holder, MIN_COLLECTED);
         _submitLaunchTerms(deadline);
 
-        bytes memory firstRoute = vault.launchRouteData();
-        assertGt(firstRoute.length, 0);
-
         MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
-        terms.routeData = bytes("0x123456");
+        terms.minPrebuyRate = 1e22;
         _signAndSubmitLaunchTerms(terms, deadline);
 
-        assertEq(vault.launchRouteData(), bytes("0x123456"));
+        (, , , , , , , , , , uint256 minPrebuyRate) = vault.launchTermsView();
+        assertEq(minPrebuyRate, 1e22);
         // the route the keeper had prepared belongs to the old terms
         assertEq(vault.routePrepared(), false);
     }
 
-    /// @notice Everything but the route stays as the holders signed it.
+    /// @notice The route may not change: it decides where the holders' money
+    ///         goes, so it is part of what they signed up for.
+    function test_RevertWhen_TheLaunchTermsAreSignedAgainWithAnotherRoute() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.routeData = _route(makeAddr("someOtherToken"));
+        bytes memory signature = _sign(creatorPk, vault.launchTermsDigest(terms));
+        vm.expectRevert(MigrationVault.TermsMismatch.selector);
+        vault.submitLaunchTerms(terms, signature);
+    }
+
+    /// @notice Everything but the prebuy floor stays as the holders signed it.
     function test_RevertWhen_TheLaunchTermsAreSignedAgainWithAnotherIdentity() public {
         uint64 deadline = uint64(block.timestamp + 1 days);
         _submitMigrationTerms(deadline);
@@ -820,11 +879,155 @@ contract MigrationVaultTest is Test {
         _submitLaunchTerms(deadline);
 
         MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
-        terms.routeData = bytes("0x123456");
         terms.tokenName = "Something else";
         bytes memory signature = _sign(creatorPk, vault.launchTermsDigest(terms));
         vm.expectRevert(MigrationVault.TermsMismatch.selector);
         vault.submitLaunchTerms(terms, signature);
+    }
+
+    /* ── the launch buy route ─────────────────────────────────────────── */
+
+    /// @notice A launch without a prebuy floor is refused — the holders' ETH
+    ///         buys the new token, and that buy has to have a floor too.
+    function test_RevertWhen_TheLaunchTermsHaveNoPrebuyFloor() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTermsWithoutPrebuyFloor(deadline);
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.NoPrebuyFloor.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice The prebuy may only ever be the plain buy in the new token's
+    ///         own launch pool. Anything else could route the holders' money
+    ///         through a venue the creator picks.
+    function test_RevertWhen_TheLaunchRouteIsNotCanonical() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        address token = address(factory.newToken());
+        address hook = address(factory.hookContract());
+
+        // more than one hop
+        MigrationVault.SwapDesc[] memory two = new MigrationVault.SwapDesc[](2);
+        two[0] = MigrationVault.SwapDesc({
+            swapType: 2, tokenIn: address(0), tokenOut: token, poolAddress: address(0),
+            fee: 0, tickSpacing: factory.tickSpacing(), hooks: hook, hookData: ""
+        });
+        two[1] = MigrationVault.SwapDesc({
+            swapType: 2, tokenIn: token, tokenOut: token, poolAddress: address(0),
+            fee: 0, tickSpacing: factory.tickSpacing(), hooks: hook, hookData: ""
+        });
+        _expectRouteRefused(abi.encode(two));
+
+        // a v3 pool instead of the launch pool
+        _expectRouteRefused(
+            _customRoute(1, address(0), token, address(0), 3000, 0, address(0), "")
+        );
+        // a pool that is addressed by address
+        _expectRouteRefused(
+            _customRoute(2, address(0), token, makeAddr("somePool"), 0, factory.tickSpacing(), hook, "")
+        );
+        // a fee the launch pool does not have
+        _expectRouteRefused(
+            _customRoute(2, address(0), token, address(0), 500, factory.tickSpacing(), hook, "")
+        );
+        // a spacing the factory does not use
+        _expectRouteRefused(
+            _customRoute(2, address(0), token, address(0), 0, factory.tickSpacing() + 1, hook, "")
+        );
+        // a hook that is not the Clanker hook
+        _expectRouteRefused(
+            _customRoute(2, address(0), token, address(0), 0, factory.tickSpacing(), makeAddr("otherHook"), "")
+        );
+        // hook data the launch pool does not take
+        _expectRouteRefused(
+            _customRoute(2, address(0), token, address(0), 0, factory.tickSpacing(), hook, hex"1234")
+        );
+    }
+
+    function _expectRouteRefused(bytes memory route) internal {
+        MigrationVault.LaunchTerms memory terms = _launchTerms(uint64(block.timestamp + 1 days));
+        terms.routeData = route;
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+        vm.expectRevert(MigrationVault.InvalidLaunchRoute.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice The route has to buy the token that was launched — a route that
+    ///         points somewhere else would leave the holders with nothing.
+    function test_Execute_RevertsWhenTheRouteBuysAnotherToken() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        // the route buys another token — the launch pool does not exist yet,
+        // so this can only be caught at the execution
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.routeData = _route(makeAddr("someOtherToken"));
+        _signAndSubmitLaunchTerms(terms, deadline);
+        _prepareRoute();
+
+        vm.expectRevert(MigrationVault.LaunchVerificationFailed.selector);
+        vault.execute();
+    }
+
+    /// @notice The prebuy has to buy at the rate the creator signed.
+    function test_Execute_RevertsWhenThePrebuyMissesItsFloor() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        // the mock buys 1,000,000 tokens per ETH — ask for ten times that
+        terms.minPrebuyRate = 1e25;
+        _signAndSubmitLaunchTerms(terms, deadline);
+        _prepareRoute();
+
+        vm.expectRevert(MigrationVault.PrebuyFloorNotMet.selector);
+        vault.execute();
+    }
+
+    /* ── the deposited amount is what gets swapped ───────────────────── */
+
+    /// @notice A donation to the vault may not brick the migration: the swap
+    ///         sells the deposited amount, and the donation is left alone.
+    function test_Execute_SurvivesADonation() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        // somebody sends a single wei to the vault
+        oldToken.mint(address(vault), 1);
+
+        vault.execute();
+
+        assertTrue(vault.executed());
+        // the donation is still there — it is nobody's money
+        assertEq(oldToken.balanceOf(address(vault)), 1);
+    }
+
+    /// @notice Only the deposited amount is swapped — the donation is not.
+    function test_Execute_SellsOnlyTheDepositedAmount() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        oldToken.mint(address(vault), 1e18);
+
+        vault.execute();
+
+        // the swap was worth the deposit only
+        assertEq(commission.balance, (0.02 ether * 100) / 10_000);
+        assertEq(oldToken.balanceOf(address(vault)), 1e18);
     }
 
     /// @notice The fee the protocol charges for the launch comes out of the

@@ -226,6 +226,11 @@ export default async function handler(req, res) {
     const vsStart = startPrice > 0 ? (avg / startPrice - 1) * 100 : 0;
     const keep = fair > 0 ? (Number(tokens) / fair) * 100 : 0;
 
+    // The rate of the prebuy — new token wei per wei of ETH, scaled by 1e18.
+    // It is what the creator signs as the floor of the launch buy: the vault
+    // refuses a launch that buys less than this.
+    const prebuyRate = amountIn > 0n ? (tokens * 10n ** 18n) / amountIn : 0n;
+
     res.status(200).json({
       preview,
       provisional: vault === PLACEHOLDER_VAULT,
@@ -241,6 +246,8 @@ export default async function handler(req, res) {
       prebuyEth: formatUnits(amountIn, 18),
       tokensBought: tokens.toString(),
       tokensBoughtFormatted: tokens > 0n ? Number(formatUnits(tokens, 18)).toLocaleString('en-US', { maximumFractionDigits: 0 }) : '0',
+      prebuyRate: prebuyRate.toString(),
+      prebuyRatePerEth: prebuyRate > 0n ? Number(formatUnits(prebuyRate, 18)).toLocaleString('en-US', { maximumFractionDigits: 0 }) : '0',
       avgPriceEth: avg,
       startPriceEth: startPrice,
       vsStartPricePct: Number(vsStart.toFixed(2)),

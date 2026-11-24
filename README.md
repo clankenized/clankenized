@@ -116,8 +116,10 @@ EIP-712 typed data over the same domain (the vault address on Base):
    economics early is what stops the creator from raising the tax after seeing
    how much was collected.
 2. **LaunchTerms** — just before the launch, with the money already in the
-   vault. Locks the identity of the new token: name, symbol, metadata and the
-   mined salt that decides its address.
+   vault. Locks the identity of the new token (name, symbol, metadata, the
+   mined salt that decides its address), the launch buy route and the two
+   floors: `minSwapOut` for the swap of the old tokens and `minPrebuyRate`
+   for what that ETH buys in the launch pool.
 
 `execute()` takes no free parameters — the vault rebuilds Clanker's
 `LaunchParams` from the stored commitments, so whoever triggers the migration
@@ -260,7 +262,8 @@ The keeper holds a key, so it is careful about what it signs:
   nothing executed) is checked **before** a transaction is sent, so a doomed
   attempt costs no gas;
 - the quote has to meet the `minSwapOut` the creator signed and has to sell
-  exactly the balance of the vault;
+  exactly the deposited amount — a donation to the vault is nobody's money
+  and may never change the quote;
 - the attempts are rate limited, per vault and per caller.
 
 ## Status

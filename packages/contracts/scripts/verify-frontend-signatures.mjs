@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createPublicClient, createWalletClient, http, parseAbi, parseUnits,
-  hashTypedData, defineChain, zeroAddress,
+  hashTypedData, defineChain, zeroAddress, encodeAbiParameters,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { typesFor, domain as frontendDomain, setVaultAddress } from '../../../apps/web/terms.js';
@@ -72,6 +72,8 @@ const check = (label, ok, extra = '') => {
 const factory = await deploy(factoryArtifact);
 const executor = await deploy(executorArtifact);
 const vaultFactory = await deploy(factoryArtifactV, [factory, executor, creator.address, 100, creator.address]);
+// /api/tx only builds an approval for a vault of the configured factory
+process.env.VAULT_FACTORY_ADDRESS = vaultFactory;
 
 // one vault per migration, deployed with CREATE2 through the factory
 const migrationId = '0x' + '11'.repeat(32);
@@ -105,6 +107,28 @@ const migrationTerms = {
   minSupplyBps: 1000,
   collectionDeadline: deadline,
 };
+// the launch buy route the vault accepts: one hop, native ETH into the
+// launch pool of the token that is about to be created
+const ROUTE = [{ type: 'tuple[]', components: [
+  { name: 'swapType', type: 'uint8' }, { name: 'tokenIn', type: 'address' },
+  { name: 'tokenOut', type: 'address' }, { name: 'poolAddress', type: 'address' },
+  { name: 'fee', type: 'uint24' }, { name: 'tickSpacing', type: 'int24' },
+  { name: 'hooks', type: 'address' }, { name: 'hookData', type: 'bytes' }] }];
+
+const mockToken = await publicClient.readContract({
+  address: factory, abi: factoryArtifact.abi, functionName: 'newToken',
+});
+const mockHook = await publicClient.readContract({
+  address: factory, abi: factoryArtifact.abi, functionName: 'hookContract',
+});
+const mockTickSpacing = await publicClient.readContract({
+  address: factory, abi: factoryArtifact.abi, functionName: 'tickSpacing',
+});
+const launchRoute = encodeAbiParameters(ROUTE, [[
+  { swapType: 2, tokenIn: zeroAddress, tokenOut: mockToken, poolAddress: zeroAddress,
+    fee: 0, tickSpacing: mockTickSpacing, hooks: mockHook, hookData: '0x' },
+]]);
+
 const launchTerms = {
   oldToken,
   tokenName: 'Migrated',
@@ -117,8 +141,9 @@ const launchTerms = {
   quoteToken: zeroAddress,
   antiSnipeEnabled: false,
   collectionDeadline: deadline,
-  routeData: '0x1234',
-  minSwapOut: '0',
+  routeData: launchRoute,
+  minSwapOut: '1',
+  minPrebuyRate: '1',
 };
 
 // the frontend builds its own domain — the script uses the very same one
@@ -196,7 +221,7 @@ const status = await publicClient.readContract({ address: vault, abi: vaultAbi, 
 check('the deposit reached the minimum', status[2] === true, `deposited=${status[0]} required=${status[1]}`);
 
 const launchSignature = await creator.signTypedData({
-  domain, types, primaryType: 'LaunchTerms', message: launchTerms,
+  domain, types: typesFor('LaunchTerms'), primaryType: 'LaunchTerms', message: launchTerms,
 });
 let launchAccepted = true;
 try {
@@ -216,6 +241,7 @@ try {
       collectionDeadline: String(launchTerms.collectionDeadline),
       routeData: launchTerms.routeData,
       minSwapOut: String(launchTerms.minSwapOut),
+      minPrebuyRate: String(launchTerms.minPrebuyRate),
     },
     signature: launchSignature,
   });

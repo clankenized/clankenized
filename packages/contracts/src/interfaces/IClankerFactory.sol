@@ -59,6 +59,15 @@ interface IClankerFactory {
     /// @notice The tax launch hook — it owns the fee slots of every pool.
     function hook() external view returns (address);
 
+    /// @notice The tick spacing every launch pool uses.
+    function tickSpacing() external view returns (int24);
+
+    /// @notice Whether this factory has recorded a completed launch.
+    function isLaunchToken(address token) external view returns (bool);
+
+    /// @notice The creator of a launched token.
+    function currentCreatorOf(address token) external view returns (address currentCreator);
+
     function createLaunchAndBuy(LaunchParams calldata launchParams, LaunchBuyParams calldata launchBuyParams)
         external
         payable

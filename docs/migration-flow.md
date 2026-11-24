@@ -55,7 +55,8 @@ factory.createLaunchAndBuy(launchParams, launchBuyParams) payable
     fundingToken             -> address(0) (native) or the ERC-20 quote
     amountIn                 -> the prebuy
     minAmountOut             -> guard against a moved price
-    routeData                -> encoded swap route for the launch buy
+    routeData                -> encoded swap route for the launch buy (one hop, the launch pool)
+    minPrebuyRate            -> the floor of the launch buy, in token wei per wei of ETH
 ```
 
 `msg.value` must equal `nativeLaunchFee() + amountIn`. On Base `nativeLaunchFee()` is currently 0.

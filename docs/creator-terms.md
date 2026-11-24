@@ -69,6 +69,26 @@ is in the vault. It fixes the token that actually goes live.
 | `collectionDeadline` | `uint64` | the same deadline — the launch cannot outlive it |
 | `routeData` | `bytes` | the encoded swap route for the launch buy |
 | `minSwapOut` | `uint256` | the slippage guard for the old-token → ETH swap, in wei |
+| `minPrebuyRate` | `uint256` | the floor of the launch buy — new token wei per wei of ETH, scaled by 1e18 |
+
+**The launch buy route.** The prebuy is the holders' money, so the route is
+not a free parameter: the vault only accepts the single native buy in the new
+token's own launch pool (one hop, Uniswap v4, the factory's tick spacing, the
+Clanker hook, no hook data). A route with more hops could route the money
+through a venue the creator picks, so it is refused — both when the terms are
+submitted and when the migration runs.
+
+**The two floors.** `minSwapOut` guards the swap of the holders' old tokens
+into ETH; `minPrebuyRate` guards what that ETH buys in the launch pool. Both
+are the creator's commitment and both are enforced by the vault: a swap below
+`minSwapOut` or a launch buy below `minPrebuyRate` does not happen, and the
+migration fails instead — the holders keep their old tokens.
+
+**What may be signed again.** The identity of the token and the route are
+locked: a second signature has to repeat them exactly. Only `minPrebuyRate`
+may change, so a launch that would have missed its floor can be re-signed
+with a lower one — the price of a fresh token moves, and a floor that was
+right an hour ago can be wrong now.
 
 **Why the metadata is decided late.** The token's name, symbol and image are
 not a promise to the holders — they are the identity of the thing the holders
