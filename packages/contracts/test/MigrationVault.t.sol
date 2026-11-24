@@ -836,6 +836,82 @@ contract MigrationVaultTest is Test {
         vault.setRewardAdmin(makeAddr("thief"));
     }
 
+
+    /* ── the execution takes no free parameters ───────────────────────── */
+
+    /// @notice The execution takes no value: an attached value would shrink
+    ///         the prebuy the holders' allocation is computed from.
+    function test_RevertWhen_TheExecutionIsCalledWithAValue() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        vm.deal(address(this), 1 ether);
+        vm.expectRevert(MigrationVault.UnexpectedValue.selector);
+        vault.execute{value: 1 wei}();
+    }
+
+    /// @notice The prebuy is the swap proceeds — nothing else. The vault's
+    ///         balance is zero after the execution, so no value can hide in
+    ///         it.
+    function test_Execute_LeavesNoEthBehind() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+        _submitLaunchTerms(deadline);
+        _prepareRoute();
+
+        vault.execute();
+
+        assertEq(address(vault).balance, 0);
+    }
+
+    /* ── the terms have to be launchable ─────────────────────────────── */
+
+    /// @notice The prebuy is funded with native ETH, so a launch for another
+    ///         quote token could never be executed.
+    function test_RevertWhen_TheLaunchTermsUseAnotherQuoteToken() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.quoteToken = address(0xBEEF);
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.InvalidQuoteToken.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice A migration never enables the anti-snipe premium.
+    function test_RevertWhen_TheLaunchTermsEnableAntiSnipe() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+        _submitMigrationTerms(deadline);
+        _deposit(holder, MIN_COLLECTED);
+
+        MigrationVault.LaunchTerms memory terms = _launchTerms(deadline);
+        terms.antiSnipeEnabled = true;
+        bytes memory sig = _sign(creatorPk, vault.launchTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.AntiSnipeNotAllowed.selector);
+        vault.submitLaunchTerms(terms, sig);
+    }
+
+    /// @notice The minimum is a share of the supply — more than the whole
+    ///         supply could never be collected.
+    function test_RevertWhen_TheMinimumIsMoreThanTheSupply() public {
+        uint64 deadline = uint64(block.timestamp + 1 days);
+
+        MigrationVault.MigrationTerms memory terms = _migrationTerms(deadline);
+        terms.minSupplyBps = 10_001;
+        bytes memory sig = _sign(creatorPk, vault.migrationTermsDigest(terms));
+
+        vm.expectRevert(MigrationVault.InvalidMinimum.selector);
+        vault.submitMigrationTerms(terms, sig);
+    }
+
     /* ── the launch terms may be signed again ─────────────────────────── */
 
     /// @notice The prebuy floor is the one number that can go stale between

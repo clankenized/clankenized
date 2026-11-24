@@ -25,10 +25,10 @@ import {ISwapExecutor} from "./interfaces/ISwapExecutor.sol";
  *   vault. Locks the identity of the new token (name, symbol, metadata), the
  *   mined salt, the swap route and its slippage guard.
  *
- * `execute()` takes no free parameters: everything it uses comes from the two
- * stored commitments, so whoever triggers the execution cannot change the
- * tax, the fee slot, the minimum, the deadline, the token's identity, the
- * prebuy or the distribution.
+ * `execute()` takes no free parameters and no value: everything it uses comes
+ * from the two stored commitments, so whoever triggers the execution cannot
+ * change the tax, the fee slot, the minimum, the deadline, the token's
+ * identity, the prebuy or the distribution.
  *
  * Nothing is swapped before `execute()`, so a migration that never runs leaves
  * every holder whole — the refund is a plain transfer of the deposit.
@@ -112,6 +112,10 @@ contract MigrationVault {
     error FeeOnTransferToken();
     error NoSlippageFloor();
     error NoPrebuyFloor();
+    error UnexpectedValue();
+    error InvalidQuoteToken();
+    error AntiSnipeNotAllowed();
+    error Reentrancy();
     error InvalidLaunchRoute();
     error PrebuyFloorNotMet();
     error LaunchVerificationFailed();
@@ -209,6 +213,9 @@ contract MigrationVault {
     uint256 public totalDeposited;
     mapping(address => bool) public claimed;
 
+    /// @dev Guards `deposit()` against a token that re-enters it.
+    bool private depositing;
+
     /// @notice The prepared swap route — a 0x quote cannot be signed in advance.
     bytes public preparedRoute;
     uint256 public preparedRouteValidUntil;
@@ -277,7 +284,9 @@ contract MigrationVault {
         if (migrationTermsSet) revert AlreadySubmitted();
         if (terms.oldToken == address(0) || terms.feeSlotRecipient == address(0)) revert ZeroAddress();
         if (terms.taxBps < TAX_BPS_MIN || terms.taxBps > TAX_BPS_MAX) revert InvalidTax();
-        if (terms.minSupplyBps == 0) revert InvalidMinimum();
+        // the minimum is a share of the supply — more than the whole supply
+        // could never be collected
+        if (terms.minSupplyBps == 0 || terms.minSupplyBps > BPS) revert InvalidMinimum();
         if (terms.collectionDeadline <= block.timestamp) revert DeadlinePassed();
         if (_recover(_migrationTermsDigest(terms), signature) != terms.feeSlotRecipient) revert InvalidSignature();
 
@@ -308,6 +317,10 @@ contract MigrationVault {
 
     /// @notice Deposit old tokens into the migration.
     function deposit(uint256 amount) external {
+        // A token that calls back into the vault while its transfer is in
+        // flight would inflate the accounting.
+        if (depositing) revert Reentrancy();
+        depositing = true;
         if (!migrationTermsSet) revert TermsNotSubmitted();
         if (executed || cancelled) revert MigrationClosed();
         // The collection closes with the launch terms: from that moment on the
@@ -328,6 +341,7 @@ contract MigrationVault {
 
         deposits[msg.sender] += received;
         totalDeposited += received;
+        depositing = false;
         emit Deposited(msg.sender, received, totalDeposited);
     }
 
@@ -376,6 +390,11 @@ contract MigrationVault {
         // The same for the prebuy: the holders' ETH buys the new token, and
         // without a floor the launch could buy almost nothing with it.
         if (terms.minPrebuyRate == 0) revert NoPrebuyFloor();
+        // The prebuy is funded with native ETH, so the quote token has to be
+        // the native one — the route of another quote could not be built.
+        if (terms.quoteToken != address(0)) revert InvalidQuoteToken();
+        // A migration does not enable the anti-snipe premium at all.
+        if (terms.antiSnipeEnabled) revert AntiSnipeNotAllowed();
         // The launch buy route is checked here, not only at the execution, so
         // a broken route is caught while the creator can still fix it.
         _checkLaunchRoute(terms.routeData);
@@ -405,9 +424,10 @@ contract MigrationVault {
     /**
      * @notice Swap the collection, launch the new token with one prebuy and
      *         open the distribution.
-     * @dev No free parameters — everything comes from the stored commitments.
-     *      Anybody may call it; it can only happen once the terms are in place,
-     *      the minimum is reached and the deadline has not passed.
+     * @dev No free parameters and no value — everything comes from the stored
+     *      commitments. Anybody may call it; it can only happen once the
+     *      terms are in place, the minimum is reached and the deadline has
+     *      not passed.
      */
     function execute() external payable {
         if (!migrationTermsSet || !launchTermsSet) revert TermsNotSubmitted();
@@ -415,6 +435,11 @@ contract MigrationVault {
         if (cancelled) revert MigrationCancelled();
         if (block.timestamp > migrationTerms.collectionDeadline) revert DeadlinePassed();
         if (totalDeposited < minCollected) revert MinimumNotReached();
+        // The execution takes no value. The swap pays out what the route
+        // brings, and that is what the holders' prebuy is computed from — an
+        // attached value would shrink it, because the executor forwards the
+        // value to the 0x allowance holder instead of the holders.
+        if (msg.value != 0) revert UnexpectedValue();
 
         // 1. one swap for the whole collection — one average price for everyone
         address oldToken = migrationTerms.oldToken;
@@ -438,10 +463,10 @@ contract MigrationVault {
         bytes memory launchRoute = launchTerms.routeData;
         SwapDesc[] memory descs = _checkLaunchRoute(launchRoute);
 
-        IERC20(oldToken).approve(swapExecutor, toSell);
+        _approve(oldToken, swapExecutor, toSell);
         uint256 ethBefore = address(this).balance;
         ISwapExecutor(swapExecutor).swap{value: msg.value}(oldToken, toSell, launchTerms.minSwapOut, address(this), route);
-        IERC20(oldToken).approve(swapExecutor, 0);
+        _approve(oldToken, swapExecutor, 0);
 
         uint256 ethSwapped = address(this).balance - ethBefore;
         if (ethSwapped == 0) revert SwapFailed();
@@ -787,6 +812,18 @@ contract MigrationVault {
             integratorFeeRecipient: address(0),
             antiSnipeEnabled: l.antiSnipeEnabled
         });
+    }
+
+    /**
+     * @dev Set an allowance, the way every token expects it: the old
+     *      allowance is cleared first (some tokens refuse to change a
+     *      non-zero allowance) and the result is checked — a token that
+     *      returns false would otherwise silently keep the old allowance.
+     */
+    function _approve(address token, address spender, uint256 amount) internal {
+        (bool ok, bytes memory data) =
+            token.call(abi.encodeWithSelector(IERC20.approve.selector, spender, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TransferFailed();
     }
 
     function _transfer(address token, address to, uint256 amount) internal {

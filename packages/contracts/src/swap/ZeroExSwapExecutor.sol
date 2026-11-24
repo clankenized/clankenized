@@ -82,15 +82,18 @@ contract ZeroExSwapExecutor is ISwapExecutor {
         // 1. pull the tokens from the vault
         _transferFrom(tokenIn, msg.sender, address(this), amountIn);
 
-        // 2. the 0x flow: approve the AllowanceHolder, never the Settler
-        IERC20Minimal(tokenIn).approve(allowanceHolder, amountIn);
+        // 2. the 0x flow: approve the AllowanceHolder, never the Settler.
+        //    The old allowance is cleared first — some tokens refuse to change
+        //    a non-zero allowance — and the result is checked.
+        _approve(tokenIn, allowanceHolder, 0);
+        _approve(tokenIn, allowanceHolder, amountIn);
 
         // 3. execute the route
         (bool ok,) = allowanceHolder.call{value: msg.value}(routeData);
         if (!ok) revert SwapFailed();
 
         // 4. no allowance is left behind
-        IERC20Minimal(tokenIn).approve(allowanceHolder, 0);
+        _approve(tokenIn, allowanceHolder, 0);
 
         // 5. the bought WETH becomes ETH
         uint256 wethBalance = IERC20Minimal(weth).balanceOf(address(this));
@@ -127,6 +130,14 @@ contract ZeroExSwapExecutor is ISwapExecutor {
 
     /// @dev The unwrapped WETH arrives here before it is forwarded to the vault.
     receive() external payable {}
+
+    /// @dev Set an allowance and check the result — a token that returns
+    ///      false would otherwise keep the old allowance.
+    function _approve(address token, address spender, uint256 amount) internal {
+        (bool ok, bytes memory data) =
+            token.call(abi.encodeWithSelector(IERC20Minimal.approve.selector, spender, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TransferFailed();
+    }
 
     function _transferFrom(address token, address from, address to, uint256 amount) internal {
         (bool ok, bytes memory data) =

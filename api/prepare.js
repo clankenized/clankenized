@@ -8,7 +8,7 @@
  *
  * Query:
  *   name, symbol, uri, metaEditable, meta (JSON array of [key, value] pairs),
- *   taxBps, feeRecipient, feeAdmin, collected (ETH, decimal string),
+ *   taxBps, feeRecipient, collected (ETH, decimal string),
  *   deadline (unix seconds), vault (the creator = the vault address)
  *
  * The salt is mined with the vault as the creator, because the salt scope
@@ -81,7 +81,6 @@ export default async function handler(req, res) {
   const vault = asAddress(String(q.vault || ''), PLACEHOLDER_VAULT);
   const taxBps = BigInt(Math.round(num(q.taxBps, 150)));
   const feeRecipient = asAddress(String(q.feeRecipient || ''), zeroAddress);
-  const feeAdmin = asAddress(String(q.feeAdmin || ''), zeroAddress);
   if (feeRecipient === zeroAddress) {
     // the factory needs a creator fee recipient — the old creator
     res.status(400).json({ error: 'the old creator address is unknown — read it from the token first' });
@@ -129,8 +128,10 @@ export default async function handler(req, res) {
     minimumDividendHolding: 0n,
   };
 
+  // The vault administers the slot — the same way the vault builds it, so
+  // the simulation is the launch that really happens.
   const feeSlots = feeRecipient === zeroAddress ? [] : [
-    { recipient: feeRecipient, admin: feeAdmin, relativeWeightBps: 10000n, isCreator: false },
+    { recipient: feeRecipient, admin: vault, relativeWeightBps: 10000n, isCreator: false },
   ];
 
   // the metadata JSON is pinned here, once the name and symbol are final —

@@ -84,6 +84,12 @@ are the creator's commitment and both are enforced by the vault: a swap below
 `minSwapOut` or a launch buy below `minPrebuyRate` does not happen, and the
 migration fails instead — the holders keep their old tokens.
 
+**What the vault refuses.** The launch terms have to be launchable: the quote
+token has to be the native one (the prebuy is funded with ETH), the anti-snipe
+premium stays off, and the minimum of the collection may not exceed the whole
+supply of the old token. The execution itself takes no value — the prebuy is
+the swap proceeds, and nothing else.
+
 **What may be signed again.** The identity of the token and the route are
 locked: a second signature has to repeat them exactly. Only `minPrebuyRate`
 may change, so a launch that would have missed its floor can be re-signed

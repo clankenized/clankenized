@@ -315,9 +315,12 @@ export default async function handler(req, res) {
     // the route has no expiry field: the permit inside it carries its own, so
     // the window stays short — the route is consumed within seconds
     const validUntil = now + 300;
+    // The execution takes no value: the swap pays out what the route brings,
+    // and that is what the holders' prebuy is computed from. A route that
+    // wants ETH would shrink it.
     const value = valueOf(quote);
-    if (value > 10n ** 16n) {
-      res.status(502).json({ error: 'the quote wants too much ETH' });
+    if (value !== 0n) {
+      res.status(502).json({ error: 'the quote wants ETH — the migration swaps for ETH, it does not pay with it' });
       return;
     }
 
