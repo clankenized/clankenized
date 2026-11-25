@@ -21,7 +21,10 @@ interface IClankerFactory {
         uint32 burnAllocationShare;
         uint32 dividendAllocationShare;
         uint32 integratorAllocationShare;
-        uint32 minimumDividendHolding;
+        // uint256, not uint32: the width is part of the function selector.
+        // A narrower type here changes the selector of `createLaunchAndBuy`
+        // and the factory would not recognise the call at all.
+        uint256 minimumDividendHolding;
     }
 
     struct LaunchParams {
