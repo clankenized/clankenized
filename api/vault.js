@@ -36,6 +36,26 @@ const FACTORY_ABI = [
 
 const client = createPublicClient({ chain: base, transport: http(RPC) });
 
+/**
+ * The factories that deployed vaults, newest first.
+ *
+ * A vault is deployed per migration with CREATE2, so the address depends on
+ * the factory that deployed it. The first factory is retired — its vaults
+ * called the Clanker factory with the wrong selector — but the migrations
+ * that started there still have their records and their cancelled vaults,
+ * so their addresses are still looked up there.
+ */
+const legacyFactories = () =>
+  String(process.env.VAULT_FACTORY_LEGACY_ADDRESSES || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => isAddress(s));
+
+const factories = () => {
+  const primary = String(process.env.VAULT_FACTORY_ADDRESS || '').trim();
+  return [primary, ...legacyFactories()].filter((s) => isAddress(s));
+};
+
 const isBytes32 = (v) => /^0x[0-9a-fA-F]{64}$/.test(String(v || ''));
 
 export default async function handler(req, res) {
@@ -46,13 +66,14 @@ export default async function handler(req, res) {
 
   const q = req.query || {};
   const id = String(q.id || '').trim();
-  const factory = String(q.factory || process.env.VAULT_FACTORY_ADDRESS || '').trim();
+  const asked = String(q.factory || '').trim();
+  const list = asked && isAddress(asked) ? [asked] : factories();
 
   if (!isBytes32(id)) {
     res.status(400).json({ error: 'id must be a bytes32 (0x + 64 hex characters)' });
     return;
   }
-  if (!isAddress(factory)) {
+  if (!list.length) {
     res.status(501).json({
       error: 'no vault factory configured',
       hint: 'set VAULT_FACTORY_ADDRESS in the Vercel environment variables, or pass ?factory=0x…',
@@ -61,19 +82,22 @@ export default async function handler(req, res) {
   }
 
   try {
-    const predicted = await client.readContract({
-      address: factory, abi: FACTORY_ABI, functionName: 'predictMigration', args: [id],
-    });
-    const deployed = await client.readContract({
-      address: factory, abi: FACTORY_ABI, functionName: 'migrationVault', args: [id],
-    });
-
-    res.status(200).json({
-      id,
-      factory,
-      vault: predicted,
-      deployed: deployed !== zeroAddress && deployed === predicted,
-    });
+    let fallback = null;
+    for (const factory of list) {
+      const predicted = await client.readContract({
+        address: factory, abi: FACTORY_ABI, functionName: 'predictMigration', args: [id],
+      });
+      const deployed = await client.readContract({
+        address: factory, abi: FACTORY_ABI, functionName: 'migrationVault', args: [id],
+      });
+      const live = deployed !== zeroAddress && deployed === predicted;
+      if (live) {
+        res.status(200).json({ id, factory, vault: predicted, deployed: true });
+        return;
+      }
+      if (!fallback) fallback = { id, factory, vault: predicted, deployed: false };
+    }
+    res.status(200).json(fallback);
   } catch (error) {
     res.status(502).json({ error: String(error.shortMessage || error.message || error) });
   }
