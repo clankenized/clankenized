@@ -27,6 +27,17 @@ contract MigrationVaultTest is Test {
     uint16 internal constant TAX_BPS = 150; // 1.5%
     uint16 internal constant MIN_SUPPLY_BPS = 1000; // 10% of the supply
 
+    /// @dev An address that is empty on the chain we fork from.
+    ///
+    ///      `makeAddr` derives a fixed address from the label, and one of
+    ///      those addresses is a real contract on Base — it forwards the
+    ///      money it receives, so the balance of the recipient is 0 again
+    ///      right after the sweep. A fresh address keeps the test honest on
+    ///      a fork and off it.
+    function _emptyAddress(string memory tag) internal returns (address) {
+        return address(uint160(uint256(keccak256(abi.encode(tag, block.timestamp, address(this))))));
+    }
+
     function setUp() public {
         // the creator signs with creatorPk, so its address has to match
         creator = vm.addr(creatorPk);
@@ -382,7 +393,7 @@ contract MigrationVaultTest is Test {
         _prepareRoute();
         _execute();
 
-        address to = makeAddr("multisig");
+        address to = _emptyAddress("multisig");
         vm.prank(creator);
         vault.setCreatorFeeRecipient(to);
         assertEq(factory.creatorFeeRecipient(), to);
@@ -395,7 +406,7 @@ contract MigrationVaultTest is Test {
         _submitMigrationTerms(deadline);
         vm.deal(address(vault), 1 ether);
 
-        address to = makeAddr("treasury");
+        address to = _emptyAddress("treasury");
         vm.warp(deadline + 1);
         vm.prank(creator);
         vault.sweepEth(to);
@@ -414,7 +425,7 @@ contract MigrationVaultTest is Test {
         _execute();
 
         vm.deal(address(vault), 2 ether);
-        address to = makeAddr("treasury");
+        address to = _emptyAddress("treasury");
         vm.prank(creator);
         vault.sweepEth(to);
 
@@ -430,7 +441,7 @@ contract MigrationVaultTest is Test {
         vm.prank(creator);
         vault.cancel();
 
-        address to = makeAddr("treasury");
+        address to = _emptyAddress("treasury");
         vm.prank(creator);
         vault.sweepEth(to);
         assertEq(to.balance, 1 ether);
@@ -445,7 +456,7 @@ contract MigrationVaultTest is Test {
 
         vm.prank(creator);
         vm.expectRevert(MigrationVault.TooEarly.selector);
-        vault.sweepEth(makeAddr("treasury"));
+        vault.sweepEth(_emptyAddress("treasury"));
     }
 
     /// @notice Only the creator may move the ETH.
@@ -457,7 +468,7 @@ contract MigrationVaultTest is Test {
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(MigrationVault.NotCreator.selector);
-        vault.sweepEth(makeAddr("treasury"));
+        vault.sweepEth(_emptyAddress("treasury"));
     }
 
     /// @notice The collection closes with the launch terms: the route is fixed
@@ -832,7 +843,7 @@ contract MigrationVaultTest is Test {
         (address recipient,) = factory.hookContract().slot(vault.poolId(), 0);
         assertEq(recipient, creator);
 
-        address to = makeAddr("treasury");
+        address to = _emptyAddress("treasury");
         vm.prank(creator);
         vault.setRewardRecipient(to);
 
@@ -849,7 +860,7 @@ contract MigrationVaultTest is Test {
         _prepareRoute();
         _execute();
 
-        address multisig = makeAddr("multisig");
+        address multisig = _emptyAddress("multisig");
         vm.prank(creator);
         vault.setRewardAdmin(multisig);
 
@@ -868,11 +879,11 @@ contract MigrationVaultTest is Test {
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(MigrationVault.NotCreator.selector);
-        vault.setRewardRecipient(makeAddr("thief"));
+        vault.setRewardRecipient(_emptyAddress("thief"));
 
         vm.prank(makeAddr("stranger"));
         vm.expectRevert(MigrationVault.NotCreator.selector);
-        vault.setRewardAdmin(makeAddr("thief"));
+        vault.setRewardAdmin(_emptyAddress("thief"));
     }
 
 
