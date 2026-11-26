@@ -24,7 +24,8 @@ import { ethers } from 'ethers';
 import { TypedDataUtils, signTypedData } from '@metamask/eth-sig-util';
 import { buildTypedData, setVaultAddress, typesFor } from '../apps/web/terms.js';
 
-const VAULT = '0xaf7a3a18CC5701e49609a37EB5D313c09B40f352';
+// only a domain fixture — the digest does not depend on a real deployment
+const VAULT = '0x00000000000000000000000000000000C1A0E000';
 const CREATOR = '0x84b3c7F4f69bAD6bA0cff9d64770f0217cD22956';
 const KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
 

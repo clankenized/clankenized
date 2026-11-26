@@ -4,11 +4,14 @@ pragma solidity ^0.8.24;
 import {Test, console} from "forge-std/Test.sol";
 
 /**
- * @notice The launch of the Bankr migration on a fork of Base.
- * @dev The vault calls the Clanker factory from inside `execute()`. The
- *      struct widths decide the selector of that call, so this test pins
- *      the real one: `0x527abb34`. With the wrong width the factory has no
- *      matching function and the call reverts with empty data.
+ * @notice The launch on a fork of Base — the call the vault makes.
+ * @dev The struct widths decide the selector of `createLaunchAndBuy`, so
+ *      this test pins the real one: `0x527abb34`. With the wrong width the
+ *      factory has no matching function and the call reverts with empty
+ *      data — which is what broke every `execute()` before.
+ *
+ *      The salt is mined for the creator below, so the token address ends
+ *      with "cccc" and the factory accepts it.
  *
  *      forge test --fork-url $BASE_RPC_URL --match-contract ClankerLaunchForkTest -vv
  */
@@ -56,128 +59,133 @@ interface IClankerFactoryFork {
         bytes routeData;
     }
 
+    /// @dev one hop of the launch buy route — the same shape the app sends
+    struct SwapDesc {
+        uint8 swapType;
+        address tokenIn;
+        address tokenOut;
+        address poolAddress;
+        uint24 fee;
+        int24 tickSpacing;
+        address hooks;
+        bytes hookData;
+    }
+
     function createLaunchAndBuy(LaunchParams calldata, LaunchBuyParams calldata)
         external
         payable
         returns (address token, bytes32 poolId, uint256 amountOut);
 
     function configVersion() external view returns (uint16);
-}
-
-interface IMigrationVaultFork {
-    struct MigrationTerms {
-        address oldToken;
-        uint16 taxBps;
-        address feeSlotRecipient;
-        address feeSlotAdmin;
-        uint16 minSupplyBps;
-        uint64 collectionDeadline;
-    }
-
-    function migrationTerms() external view returns (MigrationTerms memory);
-
-    function launchTermsView()
-        external
-        view
-        returns (
-            address oldToken,
-            string memory tokenName,
-            string memory tokenSymbol,
-            string memory tokenContractURI,
-            bool metadataEditable,
-            bytes32 creatorSalt,
-            address quoteToken,
-            bool antiSnipeEnabled,
-            uint64 collectionDeadline,
-            uint256 minSwapOut,
-            uint256 minPrebuyRate
-        );
-
-    function launchMetadata() external view returns (string[] memory keys, string[] memory values);
-    function launchRouteData() external view returns (bytes memory);
+    function launchTokenInitCodeHash(LaunchParams calldata) external view returns (bytes32);
+    function tokenDeployer() external view returns (address);
+    function hook() external view returns (address);
 }
 
 contract ClankerLaunchForkTest is Test {
     address constant FACTORY = 0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0;
-    address constant VAULT = 0xa165212E79edBd00fDf0200C3fB98EafA8263Ee7;
+    address constant DEPLOYER = 0xc25FfE6374EdcCb5bFCcA3b9684046a426AbCE6A;
+    address constant HOOK = 0x5E320eA6278107968C119942E57d876c5F922AcC;
 
-    /// @dev the prebuy of the Bankr migration
-    uint256 constant PREBUY = 5585284627917602;
+    /// @dev the creator the salt is mined for
+    address constant CREATOR = 0x1234567890123456789012345678901234567890;
 
-    /// @dev the block where the keeper prepared the route the last time
-    uint256 constant KEEPER_BLOCK = 61505176;
+    /// @dev mined so that the token address ends with "cccc"
+    bytes32 constant CREATOR_SALT = 0x00000000000000000000000000000000000000000000000000000000000074f5;
+    address constant PREDICTED = 0x4c5f4c22e8cF41006C276D589dB9E582ca55CcCC;
+    bytes32 constant INIT_CODE_HASH = 0x55bb4298c42bf1eebd26ee3dd7ecdc9ee6859d2858da367549ca987ffbdafe12;
+
+    uint256 constant PREBUY = 0.01 ether;
 
     function _params() internal view returns (IClankerFactoryFork.LaunchParams memory) {
-        IMigrationVaultFork vault = IMigrationVaultFork(VAULT);
-        (
-            , string memory tokenName, string memory tokenSymbol, string memory tokenContractURI, bool metadataEditable,
-            bytes32 creatorSalt, address quoteToken, bool antiSnipeEnabled, uint64 deadline, ,
-        ) = vault.launchTermsView();
-        (string[] memory keys, string[] memory values) = vault.launchMetadata();
-        IMigrationVaultFork.MigrationTerms memory mt = vault.migrationTerms();
-
         IClankerFactoryFork.FeeSlotInput[] memory feeSlots = new IClankerFactoryFork.FeeSlotInput[](1);
         feeSlots[0] = IClankerFactoryFork.FeeSlotInput({
-            recipient: mt.feeSlotRecipient,
-            admin: VAULT,
+            recipient: CREATOR,
+            admin: CREATOR,
             relativeWeightBps: 10_000,
             isCreator: false
         });
 
-        uint32 taxRate = uint32(uint256(mt.taxBps) * 10_000);
+        string[] memory keys = new string[](1);
+        keys[0] = "image";
+        string[] memory values = new string[](1);
+        values[0] = "ipfs://QmWWBgC1q5zuTNK2uetbw6wtwkkx6yywvaJNwye73VF1C3";
 
         return IClankerFactoryFork.LaunchParams({
-            creator: VAULT,
+            creator: CREATOR,
             feeSlots: feeSlots,
-            tokenName: tokenName,
-            tokenSymbol: tokenSymbol,
-            tokenContractURI: tokenContractURI,
-            creatorSalt: creatorSalt,
-            quoteToken: quoteToken,
+            tokenName: "Clankenized fork test",
+            tokenSymbol: "CLZ",
+            tokenContractURI: "ipfs://QmR1c9HWwmt9tWFk1GaPynyEGWF4svtuGYBjR6ysXaG6r8",
+            creatorSalt: CREATOR_SALT,
+            quoteToken: address(0),
             expectedConfigVersion: IClankerFactoryFork(FACTORY).configVersion(),
-            deadline: deadline,
-            metadataEditable: metadataEditable,
+            deadline: 4102444800,
+            metadataEditable: true,
             metadataKeys: keys,
             metadataValues: values,
             taxConfiguration: IClankerFactoryFork.TaxConfiguration({
-                buyTaxRate: taxRate,
-                sellTaxRate: taxRate,
+                buyTaxRate: 1_500_000,
+                sellTaxRate: 1_500_000,
                 creatorAllocationShare: 100_000_000,
                 burnAllocationShare: 0,
                 dividendAllocationShare: 0,
                 integratorAllocationShare: 0,
                 minimumDividendHolding: 0
             }),
-            creatorFeeRecipient: mt.feeSlotRecipient,
+            creatorFeeRecipient: CREATOR,
             integratorFeeRecipient: address(0),
-            antiSnipeEnabled: antiSnipeEnabled
+            antiSnipeEnabled: false
         });
+    }
+
+    function _route(address token) internal pure returns (bytes memory) {
+        IClankerFactoryFork.SwapDesc[] memory hops = new IClankerFactoryFork.SwapDesc[](1);
+        hops[0] = IClankerFactoryFork.SwapDesc({
+            swapType: 2,
+            tokenIn: address(0),
+            tokenOut: token,
+            poolAddress: address(0),
+            fee: 0,
+            tickSpacing: 200,
+            hooks: HOOK,
+            hookData: ""
+        });
+        return abi.encode(hops);
     }
 
     /// @dev The launch works on the fork: the token is deployed and the
     ///      prebuy is bought. This is the call the vault makes inside
     ///      `execute()` — with the selector the factory really has.
     function test_theLaunchSucceedsOnTheFork() public {
-        vm.createSelectFork(vm.envString("BASE_RPC_URL"), KEEPER_BLOCK);
+        vm.createSelectFork(vm.envString("BASE_RPC_URL"));
 
         IClankerFactoryFork.LaunchParams memory params = _params();
+
+        // the salt is only good for these exact launch parameters
+        assertEq(IClankerFactoryFork(FACTORY).launchTokenInitCodeHash(params), INIT_CODE_HASH);
+        bytes32 scoped = keccak256(abi.encode(CREATOR, CREATOR_SALT));
+        address predicted = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), DEPLOYER, scoped, INIT_CODE_HASH)))));
+        assertEq(predicted, PREDICTED);
+        assertEq(uint16(uint160(predicted)), uint16(0xcccc));
+
         IClankerFactoryFork.LaunchBuyParams memory buy = IClankerFactoryFork.LaunchBuyParams({
             fundingToken: address(0),
             amountIn: PREBUY,
             minAmountOut: 1,
-            routeData: IMigrationVaultFork(VAULT).launchRouteData()
+            routeData: _route(predicted)
         });
 
-        vm.deal(VAULT, PREBUY);
-        vm.prank(VAULT, VAULT);
+        vm.deal(CREATOR, PREBUY);
+        vm.prank(CREATOR, CREATOR);
         (bool ok, bytes memory ret) = FACTORY.call{value: PREBUY}(
             abi.encodeWithSelector(IClankerFactoryFork.createLaunchAndBuy.selector, params, buy)
         );
         assertTrue(ok);
-        (address token,, uint256 bought) =
-            abi.decode(ret, (address, bytes32, uint256));
+        (address token,, uint256 bought) = abi.decode(ret, (address, bytes32, uint256));
         console.log("token", token);
         console.log("bought", bought);
+        assertEq(token, predicted);
         assertGt(bought, 0);
     }
 
@@ -185,20 +193,20 @@ contract ClankerLaunchForkTest is Test {
     ///      `minimumDividendHolding` as `uint32` the selector changes and
     ///      the factory does not know the function any more.
     function test_theWrongSelectorIsNotAFunction() public {
-        vm.createSelectFork(vm.envString("BASE_RPC_URL"), KEEPER_BLOCK);
+        vm.createSelectFork(vm.envString("BASE_RPC_URL"));
 
         IClankerFactoryFork.LaunchParams memory params = _params();
         IClankerFactoryFork.LaunchBuyParams memory buy = IClankerFactoryFork.LaunchBuyParams({
             fundingToken: address(0),
             amountIn: PREBUY,
             minAmountOut: 1,
-            routeData: IMigrationVaultFork(VAULT).launchRouteData()
+            routeData: _route(PREDICTED)
         });
 
         // the selector of the same call with `uint32 minimumDividendHolding`
         bytes4 wrong = bytes4(0x8832be18);
-        vm.deal(VAULT, PREBUY);
-        vm.prank(VAULT, VAULT);
+        vm.deal(CREATOR, PREBUY);
+        vm.prank(CREATOR, CREATOR);
         (bool ok, bytes memory ret) = FACTORY.call{value: PREBUY}(
             abi.encodeWithSelector(wrong, params, buy)
         );

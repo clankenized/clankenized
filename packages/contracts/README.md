@@ -403,14 +403,14 @@ The factory and the executor are deployed on Base:
 | `VaultFactory` | `0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B` |
 | `ZeroExSwapExecutor` | `0xF69888E6045Da85140d6b199b5F2F0936b1Bd141` |
 
-> The first `VaultFactory` (`0x1B8Ef3F2F0c42bc340e617D4C28617b03407dE3E`) is
-> retired. It typed `TaxConfiguration.minimumDividendHolding` as `uint32`
-> while the Clanker factory types it as `uint256` — and the width of a
-> struct field is part of the function selector, so the vault called
-> `createLaunchAndBuy` with the selector `0x8832be18` instead of
-> `0x527abb34`. The factory has no such function, so every `execute()`
-> reverted with empty data, right after the swap. Migrations started on
-> the old factory cannot be finished on the new one; start a new one.
+The `VaultFactory` above is the only one in use. An earlier one was
+retired: it typed `TaxConfiguration.minimumDividendHolding` as `uint32`
+while the Clanker factory types it as `uint256` — and the width of a
+struct field is part of the function selector, so the vault called
+`createLaunchAndBuy` with the selector `0x8832be18` instead of
+`0x527abb34`. The factory has no such function, so every `execute()`
+reverted with empty data, right after the swap. `test/ClankerInterface.t.sol`
+keeps the selector pinned.
 
 Configuration they were deployed with:
 
