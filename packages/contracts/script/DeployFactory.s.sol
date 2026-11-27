@@ -9,8 +9,16 @@ import {VaultFactory} from "../src/VaultFactory.sol";
  * @notice Deploys the vault factory on Base — the swap executor stays as it
  *         is, only the factory is redeployed.
  *
+ * The commission recipient and the keeper are immutable in the factory and
+ * in every vault it deploys, so changing them means deploying a new
+ * factory. Both can be given separately:
+ *
+ *   COMMISSION_RECIPIENT=0x…   where our 1% goes  (default: the deployer)
+ *   SWAP_OPERATOR=0x…          the keeper         (default: the deployer)
+ *
  * Usage:
- *   CLANKENIZED_PK=0x... forge script script/DeployFactory.s.sol:DeployFactory \
+ *   COMMISSION_RECIPIENT=0x… SWAP_OPERATOR=0x… \
+ *   CLANKENIZED_PK=0x… forge script script/DeployFactory.s.sol:DeployFactory \
  *     --rpc-url "$BASE_RPC_URL" --broadcast --private-key "$CLANKENIZED_PK"
  *
  * The private key is only ever read from the environment. It is never
@@ -35,16 +43,17 @@ contract DeployFactory is Script {
         address deployer = vm.addr(deployerKey);
         // where the commission goes — the deployer by default
         address commissionRecipient = vm.envOr("COMMISSION_RECIPIENT", deployer);
+        // the keeper that prepares the swap route — the deployer by default
+        address swapOperator = vm.envOr("SWAP_OPERATOR", deployer);
 
         vm.startBroadcast(deployerKey);
 
-        // The keeper that prepares the swap route is the deployer itself.
         vaultFactory = new VaultFactory(
             CLANKER_FACTORY,
             SWAP_EXECUTOR,
             commissionRecipient,
             COMMISSION_BPS,
-            deployer
+            swapOperator
         );
 
         vm.stopBroadcast();
