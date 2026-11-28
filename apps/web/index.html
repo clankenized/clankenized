@@ -589,6 +589,15 @@
         <div class="summary-note" id="sumNote">Run the preflight to see the simulated result.</div>
       </div>
       <div class="card summary-card">
+        <div class="card-title">Verify</div>
+        <p class="note">Every contract this app talks to, at the address it really runs at. The source is public and the bytecode on chain is identical to a build of it — nobody has to trust this page.</p>
+        <div class="kv-list tight" id="verifyList">
+          <div class="kv"><span>Loading</span><b>…</b></div>
+        </div>
+        <p class="note" id="verifyNote">Contracts are not audited by a third party. Read the source and tell us what is wrong.</p>
+        <div class="card-foot"><a class="btn btn-ghost btn-block" id="verifySource" href="https://github.com/clankenized/clankenized" target="_blank" rel="noopener">read the source ↗</a></div>
+      </div>
+      <div class="card summary-card">
         <div class="card-title">Why a single prebuy</div>
         <ul class="bullets">
           <li>v5 locks pool liquidity — it can never be added or removed.</li>

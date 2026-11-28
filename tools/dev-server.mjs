@@ -18,6 +18,7 @@ import txHandler from '../api/tx.js';
 import keeperHandler from '../api/keeper.js';
 import migrationsHandler from '../api/migrations.js';
 import quoteHandler from '../api/quote.js';
+import contractsHandler from '../api/contracts.js';
 
 const API_ROUTES = {
   '/api/inspect': inspectHandler,
@@ -28,6 +29,7 @@ const API_ROUTES = {
   '/api/keeper': keeperHandler,
   '/api/migrations': migrationsHandler,
   '/api/quote': quoteHandler,
+  '/api/contracts': contractsHandler,
 };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'web');

@@ -2227,3 +2227,31 @@ wallet.onError.push((e) => toast(e.message || 'Wallet error', 'bad'));
 watchWallet();
 renderWallet();
 restoreWallet().then((restored) => { if (restored) toast('Reconnected: ' + shortAddress()); });
+
+/* ── the contracts this app talks to ───────────────────────────────── */
+async function renderVerify() {
+  const list = $('#verifyList');
+  if (!list) return;
+  try {
+    const res = await fetch('/api/contracts');
+    if (!res.ok) throw new Error('no contracts');
+    const json = await res.json();
+    const rows = (json.contracts || [])
+      .filter((c) => /^0x[0-9a-fA-F]{40}$/.test(c.address || ''))
+      .map((c) => `<div class="kv"><span>${esc(c.name)}</span><b class="mono"><a href="${esc(explorerAddress(c.address))}" target="_blank" rel="noopener">${esc(c.address)}</a></b></div>`)
+      .join('');
+    const commission = json.commission ? `${json.commission.percent}% of the gross prebuy` : '';
+    list.innerHTML = [
+      rows,
+      commission ? `<div class="kv"><span>Our cut</span><b>${esc(commission)}</b></div>` : '',
+    ].join('');
+    if (json.source) $('#verifySource').href = json.source;
+    $('#verifyNote').textContent =
+      `Contracts are not audited by a third party — read the source and tell us what is wrong.`;
+  } catch (error) {
+    list.innerHTML = '<div class="kv"><span>Contracts</span><b>unavailable</b></div>';
+    $('#verifyNote').textContent = 'The contract list could not be loaded — check the address on the explorer.';
+  }
+}
+
+renderVerify();

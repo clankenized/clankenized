@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  forge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: The contracts
+        working-directory: packages/contracts
+        run: forge build --sizes
+
+      - name: The tests
+        working-directory: packages/contracts
+        # the fork tests need a Base endpoint — the public one is enough
+        env:
+          BASE_RPC_URL: https://mainnet.base.org
+        run: forge test -vvv

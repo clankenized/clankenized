@@ -175,6 +175,12 @@ html[data-theme="light"] .btn-primary { background: linear-gradient(180deg, #8b5
 .kv > span { color: var(--dim); }
 .kv > b { font-weight: 600; text-align: right; }
 
+/* the contract list holds full addresses — they have to wrap, not push the
+   whole page sideways */
+#verifyList .kv { align-items: flex-start; }
+#verifyList .kv > span { flex: 0 0 auto; }
+#verifyList .kv > b { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+
 /* ── panels ───────────────────────────────────────────── */
 .content { min-width: 0; }
 .panel { display: none; animation: fade .22s ease; }

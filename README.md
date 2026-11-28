@@ -29,6 +29,11 @@ pool. So a migration is built from three on-chain facts:
 Our cut is **1% of the gross prebuy**, and we pay the launch gas. Base gas is 0.005 gwei, so a
 launch costs ~0.00002 ETH.
 
+**This repository is the whole app** — the contracts, the API and the frontend. The bytecode that
+runs on Base is byte-identical to a build of this source (see
+[Verify the deployment](#verify-the-deployment)). Nothing here has been audited by a third
+party; read it, run it, and tell us what is wrong (see [SECURITY.md](SECURITY.md)).
+
 ## Deploy to Vercel
 
 The project is Vercel-ready as-is: a static site in `apps/web` plus one serverless function.
@@ -242,6 +247,7 @@ and signature is refused unless the wallet is on Base.
 | Address | Role |
 |---|---|
 | the **vault** (`MigrationVault`, one per migration) | the creator of the new token — it launches it, holds the deposits and distributes the new tokens |
+| the **vault factory** (`VaultFactory`) | deploys one vault per migration and holds the immutable configuration: our commission (1%), its recipient and the keeper |
 | the **Clanker v5 factory** `0x572e88D3…` | deploys the token, creates the pool, keeps the creator-rights registry |
 | the **hook** `0x5E320eA6…` | the fee slots of every pool — the slot admin can move the recipient |
 | the **fee escrow** `0x5dd237d1…` | collects and pays out the tax |
@@ -281,12 +287,41 @@ so the numbers on the execute screen come from the factory itself.
 The contracts are deployed on Base and the app talks to them: the vault, the terms, the
 deposits, the launch and the claim are all on chain (see `tools/e2e-onchain.mjs`).
 
-Not built yet: the migration record backend (the migrations are addressed by their id, not
-stored), the refund and cancel buttons, and the holder list — the vault stores one number
-per holder and no list, so the totals are exact but the opt-ins cannot be enumerated
-without reading the logs.
+The migration record backend is built: the signed terms are stored in Supabase (one row per
+migration) so that a migration can be listed and submitted later, but **the chain stays the
+source of truth about the money** — the record only holds the signature and the addresses.
+
+Not built yet: the holder list — the vault stores one number per holder and no list, so the
+totals are exact but the opt-ins cannot be enumerated without reading the logs.
+
+### Audit status
+
+**Not audited.** No third party has reviewed this code. What is checked automatically on every
+push: the whole test suite (`forge test`, 79 tests), the selector of the Clanker call
+(`ClankerInterface.t.sol` — a wrong struct width changes the selector and breaks every launch
+silently), and a simulation of the launch against a real fork of Base
+(`ClankerLaunch.fork.t.sol`).
+
+### Verify the deployment
+
+The contracts in this repository are the contracts on Base. To check that yourself:
+
+```sh
+# build the factory with the same constructor arguments and compare the bytecode
+node tools/compare-code.mjs <address of the local build>
+```
+
+Identical bytecode means the chain runs this source. The deployed addresses are in
+`packages/contracts/addresses.base.json`, and the UI shows them with explorer links.
+
+An earlier factory was retired (its vaults called the Clanker factory with the wrong selector,
+so every `execute()` reverted) — it is visible in the git history, and it holds no deposits.
 
 ## Verified Clanker v5 facts (Base, 2026-11-21)
 
 See `packages/contracts/README.md` for the full list, including the fee-slot rules and the
 revert reasons that encode them.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
