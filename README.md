@@ -332,6 +332,10 @@ node tools/verify-etherscan.mjs      # pushes both contracts to BaseScan
 node tools/check-explorer-status.mjs # reads the badge back from BaseScan
 ```
 
+The script compiles the source with the same solc first and compares it with the
+bytecode on chain; it only submits when the two are identical. `--dry-run` stops
+after that check.
+
 An earlier factory was retired (its vaults called the Clanker factory with the wrong selector,
 so every `execute()` reverted) — it is visible in the git history, and it holds no deposits.
 
