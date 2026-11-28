@@ -314,6 +314,24 @@ node tools/compare-code.mjs <address of the local build>
 Identical bytecode means the chain runs this source. The deployed addresses are in
 `packages/contracts/addresses.base.json`, and the UI shows them with explorer links.
 
+Both contracts are published on [Sourcify](https://sourcify.dev) with a perfect match — the
+creation bytecode, the runtime bytecode and the constructor arguments all reproduce the code on
+chain, and the source is the one in this repository:
+
+| Contract | Address | Sourcify |
+| --- | --- | --- |
+| `VaultFactory` | `0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B` | [source](https://sourcify.dev/server/repo-ui/8453/0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B) |
+| `ZeroExSwapExecutor` | `0xF69888E6045Da85140d6b199b5F2F0936b1Bd141` | [source](https://sourcify.dev/server/repo-ui/8453/0xF69888E6045Da85140d6b199b5F2F0936b1Bd141) |
+
+To publish the same source on BaseScan as well, an Etherscan API key is needed (one free key
+covers every chain):
+
+```sh
+export ETHERSCAN_API_KEY=…          # https://etherscan.io/myapikey
+node tools/verify-etherscan.mjs      # pushes both contracts to BaseScan
+node tools/check-explorer-status.mjs # reads the badge back from BaseScan
+```
+
 An earlier factory was retired (its vaults called the Clanker factory with the wrong selector,
 so every `execute()` reverted) — it is visible in the git history, and it holds no deposits.
 

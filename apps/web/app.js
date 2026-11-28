@@ -2238,7 +2238,12 @@ async function renderVerify() {
     const json = await res.json();
     const rows = (json.contracts || [])
       .filter((c) => /^0x[0-9a-fA-F]{40}$/.test(c.address || ''))
-      .map((c) => `<div class="kv"><span>${esc(c.name)}</span><b class="mono"><a href="${esc(explorerAddress(c.address))}" target="_blank" rel="noopener">${esc(c.address)}</a></b></div>`)
+      .map((c) => {
+        const source = c.verified
+          ? ` <a class="mono" href="${esc(c.verified)}" target="_blank" rel="noopener">source ↗</a>`
+          : '';
+        return `<div class="kv"><span>${esc(c.name)}</span><b class="mono"><a href="${esc(explorerAddress(c.address))}" target="_blank" rel="noopener">${esc(c.address)}</a>${source}</b></div>`;
+      })
       .join('');
     const commission = json.commission ? `${json.commission.percent}% of the gross prebuy` : '';
     list.innerHTML = [

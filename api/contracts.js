@@ -15,6 +15,8 @@ import { base } from 'viem/chains';
 
 const RPC = process.env.BASE_RPC_URL || process.env.RPC || 'https://base-rpc.publicnode.com';
 
+const CHAIN_ID = 8453;
+
 const FACTORY_ABI = [
   { type: 'function', name: 'swapExecutor', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
   { type: 'function', name: 'clankerFactory', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
@@ -27,6 +29,15 @@ const client = createPublicClient({ chain: base, transport: http(RPC) });
 
 /** Where the source of this app lives — the repository the user can read. */
 const SOURCE_URL = process.env.SOURCE_REPOSITORY_URL || 'https://github.com/clankenized/clankenized';
+
+/**
+ * The verified source on Sourcify.
+ *
+ * The contracts are published there with the exact solc input that produced
+ * the bytecode on chain, so anybody can check that the source in this
+ * repository is what runs — not just that the addresses look right.
+ */
+const verifiedUrl = (address) => `https://sourcify.dev/server/repo-ui/${CHAIN_ID}/${address}`;
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -59,6 +70,7 @@ export default async function handler(req, res) {
           address: factory,
           role: 'deploys one vault per migration; holds the commission and the keeper',
           source: 'packages/contracts/src/VaultFactory.sol',
+          verified: verifiedUrl(factory),
         },
         {
           name: 'MigrationVault',
@@ -71,6 +83,7 @@ export default async function handler(req, res) {
           address: swapExecutor,
           role: 'sells the collected tokens for ETH — it never touches the fee slots',
           source: 'packages/contracts/src/swap/ZeroExSwapExecutor.sol',
+          verified: verifiedUrl(swapExecutor),
         },
         {
           name: 'Clanker v5 factory',
