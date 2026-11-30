@@ -332,6 +332,12 @@ node tools/verify-etherscan.mjs      # pushes both contracts to BaseScan
 node tools/check-explorer-status.mjs # reads the badge back from BaseScan
 ```
 
+Or verify by hand: `packages/contracts/verification/` holds the standard JSON input of both
+contracts, together with the contract name, the compiler version and the constructor arguments
+that BaseScan asks for. `node tools/check-verification-inputs.mjs` proves those files are the
+deployed code — it compiles them and compares the creation bytecode plus the constructor
+arguments with the input of the deployment transaction, byte for byte.
+
 The script compiles the source with the same solc first and compares it with the
 bytecode on chain; it only submits when the two are identical. `--dry-run` stops
 after that check.

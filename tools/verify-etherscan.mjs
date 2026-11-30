@@ -16,24 +16,27 @@
  * the same solc and compared with the bytecode on chain. A mismatch stops the
  * run — BaseScan would reject it anyway, and a wrong submission is harder to
  * undo than a missing one.
+ *
+ * To verify by hand instead, run `node tools/export-etherscan-input.mjs` and
+ * use the files it writes.
  */
-import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync, writeFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createRequire } from 'node:module';
+
+import {
+  stdJsonInput,
+  compileLocally,
+  onChainCode,
+  matchesChain,
+  SOLC_FULL,
+} from './lib/standard-input.mjs';
 
 const require = createRequire(import.meta.url);
 const { ethers } = require('ethers');
 
-const CONTRACTS = '/workspace/clankenized/packages/contracts';
 const CHAIN_ID = 8453;
 const API = 'https://api.etherscan.io/v2/api';
 const KEY = String(process.env.ETHERSCAN_API_KEY || '').trim();
 const RPC = process.env.BASE_RPC_URL || 'https://mainnet.base.org';
-
-/** The solc that produced the bytecode, so the local check means something. */
-const SOLC = '/run/csi/mount-root/nas/eab0d61a99b6696edb3d2aff87b585e8/.home/.local/share/svm/0.8.24/solc-0.8.24';
 
 /** The contracts to verify, with the constructor arguments they were deployed with. */
 const TARGETS = [
@@ -62,138 +65,6 @@ const TARGETS = [
   },
 ];
 
-/**
- * The solc input of a contract, straight from the foundry build info.
- *
- * Only the files the contract actually imports are kept — the build info
- * holds the whole project, tests included, and none of that belongs in a
- * verification submission.
- */
-function stdJsonInput(file, identifier) {
-  const dir = `${CONTRACTS}/out/build-info`;
-  if (!existsSync(dir)) throw new Error('no build info — run `forge build --build-info` first');
-  const wanted = file.split('/').pop();
-  for (const name of readdirSync(dir)) {
-    const info = JSON.parse(readFileSync(`${dir}/${name}`, 'utf8'));
-    const all = info.input?.sources || {};
-    const key = Object.keys(all).find((k) => k.endsWith(wanted));
-    if (!key) continue;
-
-    const remappings = info.input.settings?.remappings || [];
-    const sources = {};
-    const queue = [key];
-
-    /** Turn an import statement into the source key it refers to. */
-    const resolve = (from, imported) => {
-      if (all[imported]) return imported;
-      // a relative import: walk up from the importing file
-      if (imported.startsWith('.')) {
-        const parts = from.split('/').slice(0, -1);
-        for (const segment of imported.split('/')) {
-          if (segment === '.') continue;
-          else if (segment === '..') parts.pop();
-          else parts.push(segment);
-        }
-        const candidate = parts.join('/');
-        if (all[candidate]) return candidate;
-      }
-      // a remapped import: prefix -> target
-      for (const mapping of remappings) {
-        const [prefix, target] = mapping.split('=');
-        if (!imported.startsWith(prefix)) continue;
-        const candidate = `${target}${imported.slice(prefix.length)}`;
-        if (all[candidate]) return candidate;
-      }
-      // last resort: the same file name anywhere in the project
-      const tail = imported.split('/').pop();
-      return Object.keys(all).find((k) => k.endsWith(`/${tail}`)) || null;
-    };
-
-    while (queue.length) {
-      const current = queue.pop();
-      if (!current || sources[current]) continue;
-      const source = all[current];
-      if (!source) continue;
-      sources[current] = source;
-      for (const match of source.content.matchAll(/import\s+(?:[^'"]*from\s*)?['"]([^'"]+)['"]/g)) {
-        const resolved = resolve(current, match[1]);
-        if (resolved) queue.push(resolved);
-      }
-    }
-
-    return {
-      input: {
-        language: info.input.language,
-        sources,
-        settings: {
-          ...info.input.settings,
-          // only the bytecode is needed, and a smaller output compiles faster
-          outputSelection: {
-            '*': { '*': ['abi', 'evm.bytecode.object', 'evm.deployedBytecode.object'] },
-          },
-        },
-      },
-      solcVersion: info.solcVersion,
-      // where the immutable values sit in the runtime bytecode — those bytes
-      // hold the constructor arguments on chain and zeros in a local build
-      immutableRefs: readImmutableRefs(info, file, identifier),
-    };
-  }
-  throw new Error(`no build info for ${file}`);
-}
-
-/** The immutable slots of a contract, as byte ranges in the runtime code. */
-function readImmutableRefs(info, file, identifier) {
-  const contractName = identifier.split(':')[1];
-  const contract = info.output?.contracts?.[file]?.[contractName];
-  const refs = contract?.evm?.deployedBytecode?.immutableReferences;
-  if (!refs) return [];
-  const ranges = [];
-  for (const list of Object.values(refs)) {
-    for (const { start, length } of list) ranges.push([start, length]);
-  }
-  return ranges;
-}
-
-/** Compile the standard JSON input locally and return the creation bytecode. */
-function compileLocally(input, identifier) {
-  const dir = mkdtempSync(join(tmpdir(), 'solc-'));
-  const file = join(dir, 'input.json');
-  writeFileSync(file, JSON.stringify(input));
-  const out = execFileSync(SOLC, ['--standard-json'], {
-    input: readFileSync(file),
-    maxBuffer: 256 * 1024 * 1024,
-  }).toString();
-  const parsed = JSON.parse(out);
-  for (const error of parsed.errors || []) {
-    if (error.severity === 'error') throw new Error(`solc: ${error.formattedMessage}`);
-  }
-  // the output is grouped by source file, then by contract name
-  const [sourceFile, contractName] = identifier.split(':');
-  const contract = parsed.contracts?.[sourceFile]?.[contractName];
-  if (!contract) throw new Error(`solc did not produce ${identifier}`);
-  return {
-    creation: `0x${contract.evm.bytecode.object}`,
-    runtime: `0x${contract.evm.deployedBytecode.object}`,
-  };
-}
-
-/** The bytecode that is actually on chain at the address. */
-async function onChainCode(address) {
-  const res = await fetch(RPC, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'eth_getCode',
-      params: [address, 'latest'],
-    }),
-  });
-  const body = await res.json();
-  return body.result;
-}
-
 /** POST a form to the Etherscan V2 API. */
 async function apiCall(params) {
   const body = new URLSearchParams();
@@ -207,32 +78,6 @@ async function apiCall(params) {
   return res.json().catch(() => ({}));
 }
 
-/**
- * Compare a local build with the code on chain.
- *
- * The runtime bytecode is identical byte for byte, except at the immutable
- * slots: there the local build has zeros and the chain holds the constructor
- * arguments. Those positions are skipped, everything else must be equal.
- */
-function matchesChain(localRuntime, chainRuntime, immutableRefs) {
-  const local = Buffer.from(localRuntime.replace(/^0x/, ''), 'hex');
-  const chain = Buffer.from(chainRuntime.replace(/^0x/, ''), 'hex');
-  if (local.length !== chain.length) {
-    return { ok: false, why: `length ${local.length} vs ${chain.length}` };
-  }
-  const skip = new Set();
-  for (const [start, length] of immutableRefs) {
-    for (let i = start; i < start + length && i < local.length; i += 1) skip.add(i);
-  }
-  for (let i = 0; i < local.length; i += 1) {
-    if (skip.has(i)) continue;
-    if (local[i] !== chain[i]) {
-      return { ok: false, why: `byte ${i}: 0x${local[i].toString(16)} vs 0x${chain[i].toString(16)}` };
-    }
-  }
-  return { ok: true };
-}
-
 /** Push one contract to BaseScan and wait for the result. */
 async function verify(target, dryRun) {
   const { input, solcVersion, immutableRefs } = stdJsonInput(target.file, target.identifier);
@@ -243,7 +88,7 @@ async function verify(target, dryRun) {
 
   // the local check: does this input still reproduce the code on chain?
   const compiled = compileLocally(input, target.identifier);
-  const deployed = await onChainCode(target.address);
+  const deployed = await onChainCode(target.address, RPC);
   if (!deployed || deployed === '0x') throw new Error('no code at that address');
   const check = matchesChain(compiled.runtime, deployed, immutableRefs);
   if (!check.ok) {
@@ -261,7 +106,7 @@ async function verify(target, dryRun) {
     contractaddress: target.address,
     sourceCode: JSON.stringify(input),
     contractname: target.identifier,
-    compilerversion: `v${solcVersion}`,
+    compilerversion: `v${SOLC_FULL[solcVersion] || solcVersion}`,
     codeformat: 'solidity-standard-json-input',
     constructorArguments,
     licenseType: '3',
