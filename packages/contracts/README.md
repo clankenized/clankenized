@@ -470,3 +470,38 @@ The flow:
 
 The runtime size is 13,134 bytes (the limit is 24,576), so it fits in a single
 transaction without a proxy.
+
+---
+
+# EcosystemVault
+
+The staking vault of the project: it stakes CLANKENIZED and shares the ecosystem
+tokens that the project buys with the Clanker fees it collects. It is deployed on
+Base at `0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613`.
+
+```
+src/EcosystemVault.sol                    the staking and reward vault
+script/DeployEcosystemVault.s.sol         the deployment
+test/EcosystemVault.t.sol                 the accounting
+test/EcosystemVault.fork.t.sol            the flow against the real Base contracts
+docs/ecosystem-vault.md                   the design, the limits, the emergency controls
+```
+
+The flow:
+
+```
+1. the admin points the project's Clanker fee slot at the vault
+2. the fees are claimed from the Clanker fee escrow and land in receive()
+3. holders stake CLANKENIZED
+4. the admin buys ecosystem tokens through the 0x AllowanceHolder
+5. the tokens are split between the stakers pro rata
+6. holders claim, request an unstake and take their principal back after 24 hours
+```
+
+Deploy it with:
+
+```bash
+cd packages/contracts
+ECOSYSTEM_ADMIN=0x… forge script script/DeployEcosystemVault.s.sol:DeployEcosystemVault \
+  --rpc-url "$BASE_RPC_URL" --broadcast --private-key "$CLANKENIZED_PK"
+```

@@ -43,6 +43,17 @@ const TARGETS = [
     ],
     deployTx: '0x28b675e6d11646c78b19f6a124009add3e18600e6a0aaa40f3e6993083f6b0b6',
   },
+  {
+    name: 'EcosystemVault',
+    address: '0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613',
+    identifier: 'src/EcosystemVault.sol:EcosystemVault',
+    args: [
+      ['address', '0x4A2036917F388A340a79D317B9B962358401cCcc'],
+      ['address', '0x0000000000001fF3684f28c67538d4D072C22734'],
+      ['address', '0x6E81796d901BABa5BFAF000B38824d5a15e72875'],
+    ],
+    deployTx: '0xf0680c58efb8877ff7e12a5f173c1e62b73b90026a87b33ae8527fa7e27430c6',
+  },
 ];
 
 async function rpc(method, params) {

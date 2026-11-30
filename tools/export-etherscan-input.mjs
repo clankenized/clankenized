@@ -57,6 +57,18 @@ export const TARGETS = [
       ['address', '0x4200000000000000000000000000000000000006'],
     ],
   },
+  {
+    name: 'EcosystemVault',
+    fileName: 'EcosystemVault',
+    address: '0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613',
+    file: 'src/EcosystemVault.sol',
+    identifier: 'src/EcosystemVault.sol:EcosystemVault',
+    args: [
+      ['address', '0x4A2036917F388A340a79D317B9B962358401cCcc'],
+      ['address', '0x0000000000001fF3684f28c67538d4D072C22734'],
+      ['address', '0x6E81796d901BABa5BFAF000B38824d5a15e72875'],
+    ],
+  },
 ];
 
 mkdirSync(OUT, { recursive: true });
@@ -94,7 +106,7 @@ for (const target of TARGETS) {
 
 const readme = `# Manual verification on BaseScan
 
-Both files are the solc standard JSON input of the deployed contracts. They
+Every file is the solc standard JSON input of a deployed contract. They
 compile to exactly the bytecode on chain — the tool that wrote them checked
 that first, and the creation bytecode plus the constructor arguments below are
 byte-for-byte the input of the deployment transaction.
@@ -128,6 +140,7 @@ the transaction that deployed the contract:
 \`\`\`
 VaultFactory          21780 bytes   identical to tx 0xb7f689f1…  ✓
 ZeroExSwapExecutor     2105 bytes   identical to tx 0x28b675e6…  ✓
+EcosystemVault         8465 bytes   identical to tx 0xf0680c58…  ✓
 \`\`\`
 
 Regenerate the files with \`node tools/export-etherscan-input.mjs\` and check them
@@ -136,6 +149,7 @@ with \`node tools/check-verification-inputs.mjs\`.
 The same source is already published on Sourcify with a perfect match:
 https://sourcify.dev/server/repo-ui/8453/0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B
 https://sourcify.dev/server/repo-ui/8453/0xF69888E6045Da85140d6b199b5F2F0936b1Bd141
+https://sourcify.dev/server/repo-ui/8453/0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613
 `;
 writeFileSync(join(OUT, 'README.md'), readme);
 console.log(`\nwrote ${summary.length} input files to ${OUT}`);

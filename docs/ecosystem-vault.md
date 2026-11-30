@@ -1,27 +1,52 @@
 # Ecosystem Vault: CLANKENIZED staking and ecosystem rewards
 
-Status: implementation for review. It is not deployed or audited.
+Status: deployed on Base (chain ID 8453), not audited.
 
 ## Deployment configuration (Base, chain ID 8453)
 
 | Parameter | Value |
 | --- | --- |
+| EcosystemVault | `0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613` |
+| Deployment transaction | `0xf0680c58efb8877ff7e12a5f173c1e62b73b90026a87b33ae8527fa7e27430c6` (block 64397927) |
 | CLANKENIZED stake token | `0x4A2036917F388A340a79D317B9B962358401cCcc` |
 | Initial admin | `0x6E81796d901BABa5BFAF000B38824d5a15e72875` |
 | 0x AllowanceHolder | `0x0000000000001fF3684f28c67538d4D072C22734` |
 
-Pass these three values, in that order, to
-`EcosystemVault(stakeToken, allowanceHolder, admin)`.
-The admin can later transfer control using a two-step handover.
+The admin is the creator of the CLANKENIZED launch and the admin of the
+project's Clanker v5 fee slot, so the whole flow stays with one key. The
+admin can later transfer control using a two-step handover.
 
-The project's existing 50% Clanker V5 fee recipient slot is pointed at the
-deployed vault **manually**. Fee collection is initiated through the Clanker
-interface by the project owner. The vault has no FeeEscrow address, claim
-method, or ability to change the fee split. When the Clanker interface sends
-native ETH to the vault, `receive()` adds it to `buybackReserve`. ETH sent
-to the vault by other sources is also added to the reserve. Clanker already
-keeps its V5 fees by recipient and currency until claimed; earlier fees
-assigned to a different recipient remain at that previous recipient.
+Redeploy it with:
+
+    ECOSYSTEM_ADMIN=0x… ECOSYSTEM_STAKE_TOKEN=0x… ECOSYSTEM_ALLOWANCE_HOLDER=0x… \
+    CLANKENIZED_PK=0x… forge script script/DeployEcosystemVault.s.sol:DeployEcosystemVault \
+      --rpc-url "$BASE_RPC_URL" --broadcast --private-key "$CLANKENIZED_PK"
+
+The three values can also be set through the environment; the constants in
+the script are the defaults above.
+
+## Wiring the Clanker fee slot
+
+The CLANKENIZED pool is `0x0958d007e4e8f5166d7bbd6d9c0ea80cf52872b6d2a3f7097c554b4b685e9c99`
+(CLANKENIZED against native ETH). Its creator tax is split over two fee
+slots:
+
+| Slot | Recipient | Admin | Weight | Managed by |
+| --- | --- | --- | --- | --- |
+| 0 | the creator | the creator | 50% | the factory (`isCreator`) |
+| 1 | the project | the creator | 50% | the slot admin |
+
+Pointing slot 1 at the vault is a single call by the slot admin:
+
+    hook.updateFeeSlotRecipient(poolId, 1, ecosystemVault)
+
+The hook accepts a contract as the recipient. The fee itself stays in the
+Clanker `FeeEscrow` until somebody calls `FeeEscrow.claimFor(recipient, currency)`;
+that call is permissionless and always pays the recipient, so the ETH lands
+in the vault's `receive()` and is booked as buyback reserve. Fees that were
+credited to the previous recipient stay there — that address has to call
+`claimFor` itself.
+
 
 ## User and admin flow
 
@@ -88,8 +113,9 @@ Only the admin can call `emergencyWithdrawETH` or
 `emergencyWithdrawERC20Token`. No separate emergency mode or pause
 transaction is required.
 
-- ETH: the admin can withdraw the unspent buyback reserve. The recorded
-  reserve is reduced by the ETH removed.
+- ETH: the admin can withdraw any ETH the vault holds. The recorded reserve
+  is reduced by the part of the withdrawal that came from the reserve, so the
+  accounting stays correct — the reserve itself is not protected.
 - CLANKENIZED: the vault must retain at least
   `totalStaked + totalUnstaking`. The admin can withdraw only surplus
   tokens sent to the vault outside staking.
@@ -107,6 +133,16 @@ The 24-hour exit timer starts when unstaking is requested. It does not
 require 24 hours of staking *before* an address can participate in a
 buyback. The admin should use a multisignature account and review
 liquidity and slippage before each purchase.
+
+## Known limits
+
+- The reward per share is rounded down, so a buyback leaves a remainder of
+  less than one token unit per staker. That remainder stays counted as
+  reward liability and can therefore never be recovered by the admin; it is
+  dust, not a user balance.
+- The admin can buy any token it approves and set any `minOut`. A careless
+  price turns the reserve into a bad purchase — the check is the admin's
+  job, not the contract's.
 
 References: [Clanker V5 contracts](https://github.com/clanker-devco/DOCS/blob/main/references/core-contracts/v5.md)
 and [0x AllowanceHolder contracts](https://docs.0x.org/docs/core-concepts/contracts).

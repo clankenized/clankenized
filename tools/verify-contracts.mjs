@@ -54,6 +54,17 @@ const TARGETS = [
       ['address', '0x3C82Ecd616a96578Ab320c3ecae3D9b3bc59B057'],
     ],
   },
+  {
+    name: 'EcosystemVault',
+    address: '0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613',
+    file: 'src/EcosystemVault.sol',
+    identifier: 'src/EcosystemVault.sol:EcosystemVault',
+    args: [
+      ['address', '0x4A2036917F388A340a79D317B9B962358401cCcc'],
+      ['address', '0x0000000000001fF3684f28c67538d4D072C22734'],
+      ['address', '0x6E81796d901BABa5BFAF000B38824d5a15e72875'],
+    ],
+  },
 ];
 
 /** The solc input of a contract, straight from the foundry build info. */

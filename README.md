@@ -170,12 +170,29 @@ the execution cannot change anything. The distribution is a pull payment
 tree and no keeper in the middle.
 
 ```bash
-cd packages/contracts && forge test     # 40 tests
+cd packages/contracts && forge test     # 91 tests
 node packages/contracts/scripts/verify-frontend-signatures.mjs   # the frontend's signatures fit
 node tools/e2e-onchain.mjs                                       # the browser drives the real contracts
 ```
 
 See `packages/contracts/README.md`.
+
+## The ecosystem vault
+
+`packages/contracts/src/EcosystemVault.sol` is the second contract of the project: it
+stakes CLANKENIZED and shares the ecosystem tokens that the project buys with the
+Clanker fees it collects. It runs on Base at
+`0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613`, and its admin is the creator of the
+CLANKENIZED launch.
+
+The project owns 50% of the creator tax of its own Clanker v5 pool. Pointing that fee
+slot at the vault is one call by the slot admin; the fees stay in the Clanker
+`FeeEscrow` until somebody claims them, and the payout lands in the vault's
+`receive()` as buyback reserve. The admin then buys ecosystem tokens through the 0x
+AllowanceHolder, and the vault splits them between the stakers pro rata.
+
+`docs/ecosystem-vault.md` describes the whole flow, the limits and the emergency
+controls.
 
 ## The API
 
@@ -297,7 +314,7 @@ totals are exact but the opt-ins cannot be enumerated without reading the logs.
 ### Audit status
 
 **Not audited.** No third party has reviewed this code. What is checked automatically on every
-push: the whole test suite (`forge test`, 79 tests), the selector of the Clanker call
+push: the whole test suite (`forge test`, 91 tests), the selector of the Clanker call
 (`ClankerInterface.t.sol` — a wrong struct width changes the selector and breaks every launch
 silently), and a simulation of the launch against a real fork of Base
 (`ClankerLaunch.fork.t.sol`).
@@ -314,7 +331,7 @@ node tools/compare-code.mjs <address of the local build>
 Identical bytecode means the chain runs this source. The deployed addresses are in
 `packages/contracts/addresses.base.json`, and the UI shows them with explorer links.
 
-Both contracts are published on [Sourcify](https://sourcify.dev) with a perfect match — the
+The contracts are published on [Sourcify](https://sourcify.dev) with a perfect match — the
 creation bytecode, the runtime bytecode and the constructor arguments all reproduce the code on
 chain, and the source is the one in this repository:
 
@@ -322,6 +339,7 @@ chain, and the source is the one in this repository:
 | --- | --- | --- |
 | `VaultFactory` | `0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B` | [source](https://sourcify.dev/server/repo-ui/8453/0xa08F40D8B7Be8f23A9c21e616c4E88a2ACd71B7B) |
 | `ZeroExSwapExecutor` | `0xF69888E6045Da85140d6b199b5F2F0936b1Bd141` | [source](https://sourcify.dev/server/repo-ui/8453/0xF69888E6045Da85140d6b199b5F2F0936b1Bd141) |
+| `EcosystemVault` | `0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613` | [source](https://sourcify.dev/server/repo-ui/8453/0xBE8a04Fc99c1Da8265674c22bd1AEDecD9942613) |
 
 To publish the same source on BaseScan as well, an Etherscan API key is needed (one free key
 covers every chain):
