@@ -44,9 +44,33 @@ The hook accepts a contract as the recipient. The fee itself stays in the
 Clanker `FeeEscrow` until somebody calls `FeeEscrow.claimFor(recipient, currency)`;
 that call is permissionless and always pays the recipient, so the ETH lands
 in the vault's `receive()` and is booked as buyback reserve. Fees that were
-credited to the previous recipient stay there — that address has to call
-`claimFor` itself.
+credited to the previous recipient stay there — a claim for that address pays
+that address, never the vault.
 
+## Collecting the fees
+
+The vault has **no** function that triggers the claim: its dispatcher holds
+37 public functions and none of them touches the `FeeEscrow` — the escrow
+address is not even in its bytecode. It does not need one either:
+
+- `FeeEscrow.claimFor(recipient, currency)` has no access control. Anybody
+  can call it and the money always goes to `recipient`, which here is the
+  vault. A holder, the keeper or a bot can push the fees in.
+- The vault only has to be able to receive native ETH, and it can: `receive()`
+  is payable and books the amount as buyback reserve.
+
+So the collection is two steps:
+
+1. the slot admin points the fee slot at the vault (once);
+2. somebody calls `FeeEscrow.claimFor(vault, address(0))` — the ETH arrives
+   in the vault and `buybackReserve` grows.
+
+Until step 2 happens, the fees sit in the escrow: the hook *credits* them,
+it does not pay them out.
+
+`test/EcosystemVaultFee.fork.t.sol` proves the whole path against the real
+`FeeEscrow` and the real Uniswap v4 `PoolManager` on Base — the slot is
+redirected, the escrow pays the vault, and the vault books the amount.
 
 ## User and admin flow
 
